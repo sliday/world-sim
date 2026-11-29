@@ -123,6 +123,8 @@ interface ModelDirectiveResult {
   directive: AgentDirective;
   model?: string;
   cost: number;
+  /** Why text generation was skipped; the Clef choice was kept without its text. */
+  degraded?: string;
 }
 
 interface ModelDiaryResult {
@@ -1336,8 +1338,14 @@ export class WorldRoom extends DurableObject<Env> {
     const policyCore = this.nullclawPolicy();
     const outcomes = await Promise.all(
       agents.map(async (agent) => {
+        const base = decisionObservation(world, agent);
         const observation = {
-          ...decisionObservation(world, agent),
+          ...base,
+          // A create goal needs text generation; while it is on cooldown, Clef must not be
+          // forced into a goal whose decision would be discarded.
+          creativeSessionEligible:
+            base.creativeSessionEligible === true &&
+            (world.llm.generationBlockedUntil ?? 0) <= Date.now(),
           scheduledDecisionTick: candidateTick,
           longTermMemory: this.modelMemoryContext(agent.id),
         };
@@ -1411,6 +1419,7 @@ export class WorldRoom extends DurableObject<Env> {
     );
 
     const errors: string[] = [];
+    const degraded: string[] = [];
     let retryableFailure = agents.length < dueAgents.length;
     for (const outcome of outcomes) {
       if (outcome.round)
@@ -1476,10 +1485,16 @@ export class WorldRoom extends DurableObject<Env> {
           );
       }
       world.llm.lastModel = outcome.result.model;
+      if (outcome.result.degraded) degraded.push(`${outcome.agentId}: ${outcome.result.degraded}`);
     }
     world.llm.lastError = errors.length
       ? `${errors.length}/${dueAgents.length} decisions failed · ${errors.at(-1)}`.slice(0, 160)
-      : undefined;
+      : degraded.length
+        ? `${degraded.length}/${dueAgents.length} decisions kept without text · ${degraded.at(-1)}`.slice(
+            0,
+            160,
+          )
+        : undefined;
     return !retryableFailure;
   }
 
@@ -1705,11 +1720,12 @@ export class WorldRoom extends DurableObject<Env> {
       decision.directive.goal === "build" ||
       (decision.directive.goal === "create" && !state.craftingTarget);
     if (!needsGeneration) return decision;
+    // Text only adds names and claims. Losing it must not discard the valid Clef choice:
+    // build proceeds without a specification and create falls back to exploring.
     if ((world.llm.generationBlockedUntil ?? 0) > Date.now())
-      throw new ModelDecisionError(
-        "Text generation provider is on cooldown; kept current activity",
-        false,
-      );
+      return { ...decision, degraded: "text generation on cooldown" };
+    if (world.llm.callsToday >= positiveInteger(this.env.MAX_LLM_CALLS_PER_DAY, 21_600, 500_000))
+      return { ...decision, degraded: "daily model limit reached" };
     countRequest();
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 12_000);
@@ -1821,11 +1837,14 @@ export class WorldRoom extends DurableObject<Env> {
         cost: decision.cost + (data.usage?.cost ?? 0),
       };
     } catch (error) {
-      if (error instanceof ModelDecisionError) throw error;
-      throw new ModelDecisionError(
-        error instanceof Error ? error.message : "OpenRouter transport failed",
-        true,
-      );
+      // Transient failures keep their retry; a definite refusal keeps the Clef choice.
+      if (!(error instanceof ModelDecisionError))
+        throw new ModelDecisionError(
+          error instanceof Error ? error.message : "OpenRouter transport failed",
+          true,
+        );
+      if (error.retryable) throw error;
+      return { ...decision, degraded: error.message };
     } finally {
       clearTimeout(timeout);
     }
