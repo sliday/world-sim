@@ -441,6 +441,72 @@ describe("deterministic consequence layer", () => {
     expect(decisionObservation(world, agent).creativeSessionEligible).toBe(true);
   });
 
+  it("consumes the creative attempt when a create decision arrives without its text", () => {
+    const world = createInitialWorld(260826081, 0);
+    const agent = world.agents[0]!;
+    const decisionTick = agent.nextDecisionTick;
+    agent.curiosity = 1;
+    expect(
+      applyDirective(
+        world,
+        agent.id,
+        {
+          goal: "create",
+          targetMaterial: "fungus",
+          controllerAction: "grow",
+          note: "create: fungus; follow local evidence",
+          source: "openrouter",
+          actionId: "creative-session",
+        },
+        true,
+        decisionTick,
+      ),
+    ).toBe(true);
+
+    expect(agent.directive.goal).toBe("explore");
+    expect(agent.lastCreativeTick).toBe(decisionTick);
+    expect(decisionObservation(world, agent).creativeSessionEligible).toBe(false);
+  });
+
+  it("does not build a second copy while its own artifact at that station stands unadopted", () => {
+    const world = createInitialWorld(260826081, 0);
+    const agent = world.agents[0]!;
+    const station = world.stations.find((candidate) => candidate.kind === "assay")!;
+    agent.inventory.water = 20;
+    agent.inventory.fungus = 20;
+    agent.directive = { ...agent.directive, goal: "build", targetMaterial: "fungus" };
+    agent.script = { ...agent.script, actionId: "fabricate", program: ["build-local"] };
+    agent.x = station.x;
+    agent.y = station.y;
+
+    agent.scriptCursor = 0;
+    advanceWorld(world, 1);
+    const own = world.artifacts.filter((artifact) => artifact.creatorId === agent.id);
+    expect(own).toHaveLength(1);
+
+    agent.x = station.x;
+    agent.y = station.y;
+    agent.scriptCursor = 0;
+    advanceWorld(world, 1);
+    expect(world.artifacts.filter((artifact) => artifact.creatorId === agent.id)).toHaveLength(1);
+    expect(agent.script.lastResult).toBe("build-local precondition failed");
+
+    // The creator's own inspections do not count as adoption.
+    own[0]!.uses = 5;
+    agent.x = station.x;
+    agent.y = station.y;
+    agent.scriptCursor = 0;
+    advanceWorld(world, 1);
+    expect(world.artifacts.filter((artifact) => artifact.creatorId === agent.id)).toHaveLength(1);
+
+    own[0]!.adopters.push("A002");
+    agent.x = station.x;
+    agent.y = station.y;
+    agent.scriptCursor = 0;
+    advanceWorld(world, 1);
+    expect(world.artifacts.filter((artifact) => artifact.creatorId === agent.id)).toHaveLength(2);
+  });
+
   it("uses carried water for energy without erasing gathered materials", () => {
     const world = createInitialWorld(260826081, 0);
     const agent = world.agents[0]!;

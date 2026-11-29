@@ -1092,6 +1092,19 @@ function build(agent: Agent, state: WorldState, rng: Rng): boolean {
     parent &&
     distanceSquared(agent, parent) <= 16 &&
     parent.authors[0] !== agent.id;
+  // An agent does not pile up fresh copies: while its own standing artifact from this station
+  // has no adopter, a new build there fails. The agent keeps its program until its hold ends.
+  if (
+    !canFork &&
+    state.artifacts.some(
+      (artifact) =>
+        artifact.creatorId === agent.id &&
+        artifact.stationId === station.id &&
+        artifact.health > 0.08 &&
+        artifact.adopters.length === 0,
+    )
+  )
+    return false;
   const controller = controllerFor(agent, canFork ? parent : undefined, rng);
   const generation = canFork ? parent.generation + 1 : 1;
   const id = `T${String(state.tick).padStart(6, "0")}-${agent.id}`;
@@ -1518,8 +1531,10 @@ export function applyDirective(
         agent.y,
         decisionTick,
       );
-    } else if (eligible && session) {
-      // A refused or invalid proposal consumes the attempt; curiosity stays unsatisfied.
+    } else if (eligible) {
+      // A refused, invalid, or missing proposal consumes the attempt; curiosity stays
+      // unsatisfied. Without this, an agent whose text generation fails stays eligible and is
+      // forced back into create at every macroturn.
       agent.lastCreativeTick = decisionTick;
     }
   }
