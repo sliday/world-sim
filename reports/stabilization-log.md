@@ -466,3 +466,17 @@ Full analysis: `reports/ranking-analysis-2026-11-30.md`. Live page matches `/api
 **Falsifying case (new test):** a bot next to another bot's artifact forks once (generation 2); a second fork fails ("build-local precondition failed"); after its fork gains an adopter, it forks again. Fails on the old code (two forks), passes now. Suite 352 pass.
 
 **Expected live effect:** fork rate drops from 47/hour (A004 15, A051 11) to at most one standing unadopted artifact per bot per station; unused share of the 140 cap should fall as churn slows.
+
+**Deploy note:** the first #28 deploy failed silently: Wrangler's OAuth token had expired (non-interactive refresh failed). The owner ran `wrangler login`; deployed `3d082123` at 18:40 UTC.
+
+**Live verification (#28):** 20 min / 1,025 ticks after the switch: 0 builds, 0 forks (before: 47 forks/hour); no bot+station with more than one new unadopted artifact; ticks 0.85/s, no errors; no rollback. Standing 140, 121 unused.
+
+**Side effect to watch:** building has paused, not just slowed. Most building bots still hold standing unadopted forks from the spam phase, which now block them until adopted or worn out (~4 h at the #17 wear rate). Expect building to resume within ~4 h at ≤1 unadopted artifact per bot per station. If it has not resumed by ~23:00 UTC, the guard is too strict and should key on recent builds instead.
+
+### Ranking
+
+1. Check building resumes by ~23:00 UTC (#28 side effect).
+2. Slow clock ~0.85/s (design).
+3. Spend vs $1.50 estimate (24-h total ~11:34 UTC Dec 1).
+4. Local-perception inspect gap (held); null model (held); minor tickets.
+   Closed: fork spam (#28, verified).
