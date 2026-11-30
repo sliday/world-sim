@@ -415,3 +415,5 @@ Full analysis: `reports/ranking-analysis-2026-11-30.md`. Live page matches `/api
 **Watcher note:** the first watcher never fired (zsh does not word-split `$out`), and Python's default user agent got HTTP 403 from the site. Use a browser user agent for scripted reads.
 
 **Ranking:** 1. tick rate 0.82/s since text runs all day; 2. spend $2.63/day vs $1.50 estimate (24-h check); 3. local-perception inspect gap (held); 4. A063 same-name copies; 5. null model (held); 6. minor tickets. Closed: skill-eviction prestige loss (#22, verified).
+
+**Result (rolled back):** live rate after the switch: 0.971, 0.839, 0.963, 0.748 ticks/s over four 2-min windows (mean 0.88, unchanged). The watcher's < 0.8/s rule triggered `wrangler rollback` to `52c934b6` (the #22 build) at ~15:06 UTC. Most lost time sits in ticks whose model calls exceed the interval, which start-based spacing cannot recover. #24 is reverted on `main` so the next deploy does not re-ship it. Ticket stays open: the real lever is not awaiting text generation inside the tick, an architecture change.
