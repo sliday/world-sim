@@ -405,3 +405,13 @@ Full analysis: `reports/ranking-analysis-2026-11-30.md`. Live page matches `/api
 4. A063 holds 7 same-name artifacts (check forks vs copies).
 5. Ranking null model ignores who can receive each act type (held).
 6. Discovery events on a dice roll; lifetime stat tiles; crafter water; same-name skills.
+
+## 2026-11-30 #22 live verification (first library eviction)
+
+**Evidence:** at 14:06 UTC the library reached 64 and evicted its oldest skill, `a-qttopx` "Tidal Mineral Resolver" (A098). Extinct skills 190 → 191; the fossil keeps all 11 knowers; A098 still receives 11 `learn` links from 11 bots (rank 35). Top ranks intact: A011 (learn 139, up from 128), A022 (83), A012 (71). Graph after: 1,170 links (from 788 this morning), Gini 0.70 (from 0.80), 81 bots ranked (from 60).
+
+**Note (documented behavior):** the skill fossil archive is full (128). At ~21 new skills/h, each eviction now pushes the oldest fossil out, and README states those fossils' learn links drop out (`README.md:100`). Expect the archive to turn over within ~6 h; prestige from skills older than the archive window will fade by design.
+
+**Watcher note:** the first watcher never fired (zsh does not word-split `$out`), and Python's default user agent got HTTP 403 from the site. Use a browser user agent for scripted reads.
+
+**Ranking:** 1. tick rate 0.82/s since text runs all day; 2. spend $2.63/day vs $1.50 estimate (24-h check); 3. local-perception inspect gap (held); 4. A063 same-name copies; 5. null model (held); 6. minor tickets. Closed: skill-eviction prestige loss (#22, verified).
