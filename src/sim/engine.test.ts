@@ -779,6 +779,41 @@ describe("deterministic consequence layer", () => {
     expect(agent.script.lastResult).toBe("seeking water");
   });
 
+  it("retires an unused artifact before a used one when the world is full", () => {
+    const world = createInitialWorld(260826081, 0);
+    const agent = world.agents[0]!;
+    const station = world.stations.find((candidate) => candidate.kind === "assay")!;
+    agent.inventory.water = 20;
+    agent.inventory.fungus = 20;
+    agent.directive = { ...agent.directive, goal: "build", targetMaterial: "fungus" };
+    agent.script = { ...agent.script, actionId: "fabricate", program: ["build-local"] };
+    agent.x = station.x;
+    agent.y = station.y;
+    agent.scriptCursor = 0;
+    advanceWorld(world, 1);
+    const template = world.artifacts.at(-1)!;
+    world.artifacts = Array.from({ length: 140 }, (_, index) => ({
+      ...structuredClone(template),
+      id: `T${String(index).padStart(6, "0")}-A099`,
+      creatorId: "A099",
+      authors: ["A099"],
+      health: 1,
+      uses: index === 70 ? 0 : 5,
+      adopters: index === 70 ? [] : ["A005"],
+    }));
+    const oldestUsed = world.artifacts[0]!.id;
+    const unused = world.artifacts[70]!.id;
+
+    agent.x = station.x;
+    agent.y = station.y;
+    agent.scriptCursor = 0;
+    advanceWorld(world, 1);
+
+    expect(world.artifacts).toHaveLength(140);
+    expect(world.artifacts.some((artifact) => artifact.id === oldestUsed)).toBe(true);
+    expect(world.artifacts.some((artifact) => artifact.id === unused)).toBe(false);
+  });
+
   it("keeps an untouched artifact working for several macroturns before it wears out", () => {
     const world = createInitialWorld(260826081, 0);
     const agent = world.agents[0]!;

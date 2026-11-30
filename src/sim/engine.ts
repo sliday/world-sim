@@ -1178,7 +1178,13 @@ function build(agent: Agent, state: WorldState, rng: Rng): boolean {
   if (canFork) parent.lastTouchedTick = state.tick;
   state.artifacts.push(artifact);
   if (state.artifacts.length > 140) {
-    const retired = state.artifacts.findIndex((candidate) => candidate.health <= 0.08);
+    // A full world retires a dead artifact first, then the oldest one nobody used or adopted,
+    // and only then the oldest: artifacts remain while agents use them.
+    const dead = state.artifacts.findIndex((candidate) => candidate.health <= 0.08);
+    const unused = state.artifacts.findIndex(
+      (candidate) => candidate.uses === 0 && candidate.adopters.length === 0,
+    );
+    const retired = dead >= 0 ? dead : unused;
     const [removed] = state.artifacts.splice(retired >= 0 ? retired : 0, 1);
     if (removed) fossilizeArtifact(state, removed, "capacity");
   }
