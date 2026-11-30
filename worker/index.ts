@@ -1237,6 +1237,9 @@ export class WorldRoom extends DurableObject<Env> {
   }
 
   async alarm(): Promise<void> {
+    // Spacing counts from the start of this tick, so the tick's own work (model calls,
+    // persistence, broadcast) does not stretch the 1 s world clock.
+    const startedAt = Date.now();
     try {
       const world = await this.load();
       const previousMessages = new Set(world.messages.map((message) => message.id));
@@ -1289,9 +1292,13 @@ export class WorldRoom extends DurableObject<Env> {
       }
       this.recordHierarchy(world);
     } finally {
-      // Keep the world waking even when model, persistence, or socket delivery fails.
+      // Keep the world waking even when model, persistence, or socket delivery fails. An alarm is
+      // never re-armed in the past from inside alarm(): a tick that overran waits 100 ms more.
       await this.ctx.storage.setAlarm(
-        Date.now() + positiveInteger(this.env.ALARM_INTERVAL_MS, 1_000, 60_000),
+        Math.max(
+          startedAt + positiveInteger(this.env.ALARM_INTERVAL_MS, 1_000, 60_000),
+          Date.now() + 100,
+        ),
       );
     }
   }
