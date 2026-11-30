@@ -1292,10 +1292,13 @@ export class WorldRoom extends DurableObject<Env> {
       }
       this.recordHierarchy(world);
     } finally {
-      // Keep the world waking even when model, persistence, or socket delivery fails. A tick that
-      // ran longer than the interval sets a past time, which fires at once: no catch-up bursts.
+      // Keep the world waking even when model, persistence, or socket delivery fails. An alarm is
+      // never re-armed in the past from inside alarm(): a tick that overran waits 100 ms more.
       await this.ctx.storage.setAlarm(
-        startedAt + positiveInteger(this.env.ALARM_INTERVAL_MS, 1_000, 60_000),
+        Math.max(
+          startedAt + positiveInteger(this.env.ALARM_INTERVAL_MS, 1_000, 60_000),
+          Date.now() + 100,
+        ),
       );
     }
   }
