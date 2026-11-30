@@ -146,6 +146,25 @@ function fossilizeSkill(state: WorldState, action: AgentActionDefinition): void 
   state.fossils.skills.splice(0, Math.max(0, state.fossils.skills.length - MAX_SKILL_FOSSILS));
 }
 
+/** Skills pushed out of the full library leave a fossil, and their knowers forget them as in
+ * pruning, so their learn links and authors' prestige survive the eviction. */
+export function retireEvictedSkills(
+  state: WorldState,
+  evicted: readonly AgentActionDefinition[],
+): void {
+  for (const action of evicted) {
+    const knowers = state.agents.filter((agent) => agent.knownActionIds.includes(action.id));
+    for (const agent of knowers) {
+      agent.knownActionIds = agent.knownActionIds.filter((id) => id !== action.id);
+      delete agent.skillLastUsedTick[action.id];
+    }
+    action.forgottenBy = [
+      ...new Set([...(action.forgottenBy ?? []), ...knowers.map((agent) => agent.id)]),
+    ];
+    fossilizeSkill(state, action);
+  }
+}
+
 export interface PruneReport {
   forgotten: { agent: Agent; actionId: string }[];
   extinct: AgentActionDefinition[];

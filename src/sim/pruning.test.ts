@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { modelActionPrimitives } from "./action-sandbox";
 import { buildCraftTree } from "./craft-tree";
+import { collectDeferenceActs } from "./hierarchy";
 import {
   advanceWorld,
   applyDirective,
@@ -291,6 +292,41 @@ describe("pruning and forgetting", () => {
     const event = world.events.find((candidate) => candidate.kind === "prune");
     expect(event?.text).toBe(
       `Pruned: 1 extinct skill (${skill.name}) · 2 bots forgot 1 unused skill`,
+    );
+  });
+
+  it("fossilizes a skill evicted from the full library so its learn links survive", () => {
+    const world = createInitialWorld(260826081, 0);
+    const [inventor, author, learner] = world.agents as [Agent, Agent, Agent];
+    const oldest = learnedSkill("a-oldest", author.id, 0);
+    world.actionLibrary.push(oldest);
+    knowSkill(learner, oldest.id, world.tick);
+    for (let index = 1; world.actionLibrary.length < 64; index += 1)
+      world.actionLibrary.push(learnedSkill(`a-fill${index}`, author.id, index));
+
+    const proposal: AgentActionProposal = {
+      name: "Sample Arc",
+      icon: "✦",
+      algorithm: "Sample matter underfoot, then follow the nearest requested resource gradient.",
+      program: ["scan-local", "gather-local", "seek-resource"],
+    };
+    expect(startCreativeSession(world, inventor, proposal)).toBe(true);
+    advanceWorld(world, 1);
+
+    expect(world.actionLibrary).toHaveLength(64);
+    expect(world.actionLibrary.some((action) => action.id === oldest.id)).toBe(false);
+    expect(world.fossils.skills.find((fossil) => fossil.id === oldest.id)).toMatchObject({
+      authorId: author.id,
+      knowerIds: [learner.id],
+    });
+    expect(learner.knownActionIds).not.toContain(oldest.id);
+    expect(collectDeferenceActs(world)).toContainEqual(
+      expect.objectContaining({
+        relation: "learn",
+        fromId: learner.id,
+        toId: author.id,
+        sourceId: oldest.id,
+      }),
     );
   });
 

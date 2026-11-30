@@ -20,6 +20,7 @@ import {
   isFossilSkill,
   PRUNE_INTERVAL_TICKS,
   pruneWorld,
+  retireEvictedSkills,
   touchSkill,
 } from "./pruning";
 import {
@@ -868,9 +869,14 @@ export function completeCrafting(agent: Agent, state: WorldState): boolean {
 
   if (target.mode === "creative") {
     const proposal = target.proposal;
+    const libraryBefore = [...state.actionLibrary];
     const action = proposal
       ? registerAction(state.actionLibrary, proposal, agent.id, state.tick, target.ingredients)
       : undefined;
+    retireEvictedSkills(
+      state,
+      libraryBefore.filter((candidate) => !state.actionLibrary.includes(candidate)),
+    );
     consumeCraftingMaterials(agent, target);
     clearCraftingPurpose(agent, target);
     agent.craftingTarget = undefined;
