@@ -299,3 +299,26 @@ The owner's instruction removes the owner-call gate on held fixes; verified fixe
 **Falsifying case (new test):** an untouched `signal` artifact on clean ground keeps health > 0.05 after 3,600 ticks and reaches 0 within 21,600. Fails on the old rate (0 at 3,600), passes now.
 
 **Expected effects:** more standing artifacts (cap 140 unchanged; builds run ~4/h now), the build guard holds each bot's unadopted-copy slot longer, more service flux, ranking inputs shift as artifacts get more contact. Rollback: previous version.
+
+## 2026-11-30 run 12 (observation only, nothing shipped)
+
+**Promise tested:** with artifacts working for hours (#17), bots meet and use each other's artifacts.
+
+**Evidence (live T3,474,043, under an hour after #17):** 22 artifacts from 4 builders (A055 7, A014 6, A003 5, A074 4), against a single builder before; 15 are forks (generation > 1); 17 have delivered service; 10 still work (12 dead ones predate #17). 0 recorded uses or adopters: only 2 bots chose `inspect`, and forking does not count as a use. Goals: gather 73, explore 17, craft 7, inspect 2, build 1. `lastError` empty; max script age 2,365.
+
+**Expected vs reality:** lineage and multi-builder activity are back; direct use and adoption are not there yet. Re-measure after a full hour; a fork-heavy, use-free pattern would point at how inspect is offered, not at wear.
+
+**New finding (pre-existing, low):** A016 rebooted at T3,474,043 holding a craft commitment with 0 water. `decisionRequest` hides the emergency water refill whenever a commitment exists (`emergencyWater = !commitment && lowReserve`), so a committed crafter can drain water, reboot, and get forced back into the same craft. Predates #14 and #17. Scale now: 1 bot below 0.3 energy, 3 below 1 water.
+
+**Unchained verifications:** none; live snapshot only.
+
+### Ranking
+
+1. Text-model daily block (owner: credits or model; capture at next reset).
+2. Watch #17: use and adoption still 0 (re-measure next run).
+3. Unbounded `world_diary_events` growth (cleared by any diary success).
+4. Discovery events on a dice roll.
+5. Lifetime stat tiles.
+6. Committed crafters cannot refill water (new, 1 bot).
+7. Retryable text errors hold world time (no visible freeze).
+8. Same-name skills on the Craft Tree (cosmetic).
