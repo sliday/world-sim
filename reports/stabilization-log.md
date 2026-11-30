@@ -384,3 +384,24 @@ Full analysis: `reports/ranking-analysis-2026-11-30.md`. Live page matches `/api
 7. Retryable text errors hold world time (re-measure now that text runs all day).
 8. Same-name skills on the Craft Tree (cosmetic).
    Closed: text-model daily block (#20); unbounded diary event table (cleared by the first diary success).
+
+## 2026-11-30 run 15 (shipped: keep prestige when the full skill library evicts)
+
+**Promise tested:** with text running all day (#20, live 59 min), the world stays healthy and within budget.
+
+**Evidence (live, 59.2 min after the switch):** spend $0.108/h ≈ **$2.63/day** (above the $1.50 estimate, below the $8 ceiling; builds rose 1 → 10 goals); 0 text failures; tick rate **0.82/s**, down from ~0.98 (ticket 7 now visible: the alarm awaits inline text calls); skills 24 → 45 (+21); 113 artifacts, 43 new, 31 with specs; **11 artifacts used and adopted**, the first this session; A063 holds 7 artifacts named "Grit-Seam Tidal Catch".
+
+**Bug found (imminent):** the library caps at 64 (`trimDynamicActions`); at +21/h it fills in about an hour. The trim splices the oldest dynamic skill with no fossil, while `computeHierarchy` builds `learn` links only from the live library and `fossils.skills`. Each eviction would erase the oldest authors' learn links (A011's 128 links and its #1 rank first), breaking the README promise "Pruning does not erase prestige" (`README.md:100`).
+
+**Change:** `completeCrafting` snapshots the library before `registerAction`; `retireEvictedSkills` (pruning) treats each evicted skill like forgetting (knowers drop the id, `forgottenBy` records them) and fossilizes it with the existing `fossilizeSkill`. Eviction order (oldest first) and caps (64 library, 128 fossils) are unchanged.
+
+**Falsifying case (new test):** a full library with a skill B learned from A; one more creative session evicts it; the fossil must carry B as knower and `collectDeferenceActs` must keep B → A `learn`. Fails on the old code (no fossil), passes now.
+
+### Ranking
+
+1. Tick rate 0.82/s since text runs all day (ticket 7 confirmed; alarm awaits text calls).
+2. Spend $2.63/day vs $1.50 estimate (watch the 24-h total).
+3. Bots can't see artifacts beyond 6 tiles (held on the local-perception rule).
+4. A063 holds 7 same-name artifacts (check forks vs copies).
+5. Ranking null model ignores who can receive each act type (held).
+6. Discovery events on a dice roll; lifetime stat tiles; crafter water; same-name skills.
