@@ -417,3 +417,15 @@ Full analysis: `reports/ranking-analysis-2026-11-30.md`. Live page matches `/api
 **Ranking:** 1. tick rate 0.82/s since text runs all day; 2. spend $2.63/day vs $1.50 estimate (24-h check); 3. local-perception inspect gap (held); 4. A063 same-name copies; 5. null model (held); 6. minor tickets. Closed: skill-eviction prestige loss (#22, verified).
 
 **Result (rolled back):** live rate after the switch: 0.971, 0.839, 0.963, 0.748 ticks/s over four 2-min windows (mean 0.88, unchanged). The watcher's < 0.8/s rule triggered `wrangler rollback` to `52c934b6` (the #22 build) at ~15:06 UTC. Most lost time sits in ticks whose model calls exceed the interval, which start-based spacing cannot recover. #24 is reverted on `main` so the next deploy does not re-ship it. Ticket stays open: the real lever is not awaiting text generation inside the tick, an architecture change.
+
+## 2026-11-30 run 18 (shipped: keep used artifacts at capacity)
+
+**Promise tested:** a bot does not pile up copies (the #13 build guard), and artifacts "remain in the world while agents use them" (`README.md:29`).
+
+**Evidence (live T3,492,9xx, 140 artifacts = cap):** A001 and A051 each hold 20 same-name artifacts, all forks (generation 3–5, parents by other bots); no creator holds two standing unadopted gen-1 copies at one station, so the guard holds. But fossils show 164 capacity removals in the last 20,000 ticks, **83 of them used or adopted** (e.g. Trellis Exchange, A014, 99 uses; a Chitin-Bound Cellulose Dew Wick, A001, 99 uses, 4 adopters), while unused forks stayed.
+
+**Cause:** `build()` retires the first artifact with health ≤ 0.08, else index 0 (the oldest). Since #17 slowed wear, few artifacts reach 0.08, so the oldest is removed regardless of use.
+
+**Change:** retire a dead artifact first, then the oldest artifact with no uses and no adopters, then the oldest. Cap 140 and the 0.08 threshold unchanged.
+
+**Falsifying case (new test):** a full world whose oldest artifact is used and one newer artifact unused; the next build removes the unused one and keeps the used one. Fails on the old code, passes now.
