@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { requestClefDirective } from "./clef-decisions";
+import { decisionRequest, requestClefDirective } from "./clef-decisions";
 import { createInitialWorld, decisionObservation } from "./engine";
 import { baseHarness, situationFeatures } from "./harness";
 import type { AgentHarness } from "./harness-types";
@@ -555,5 +555,35 @@ describe("Clef agent decisions under a harness", () => {
     });
     await requestClefDirective("key", decisionObservation(world, agent));
     expect(JSON.stringify(bodies[0])).toBe(JSON.stringify(bodies[1]));
+  });
+});
+
+describe("decisionRequest gather option", () => {
+  const goalsFor = (inventory: Record<string, number>, energy = 0.72) =>
+    Object.keys(
+      decisionRequest({ ...observation(), energy, inventory, creativeSessionEligible: false })
+        .questions.goal!.criteria,
+    );
+  const stocked = { water: 3.1, fungus: 6.3, mineral: 6.3, cellulose: 6.3, chitin: 6.3 };
+
+  it("leaves gather out when every stock meets its target", () => {
+    const goals = goalsFor(stocked);
+    expect(goals).not.toContain("gather");
+    expect(goals).toEqual(expect.arrayContaining(["explore", "build", "inspect", "maintain"]));
+  });
+
+  it("offers gather while any stock is short", () => {
+    expect(goalsFor({ ...stocked, fungus: 2 })).toContain("gather");
+    expect(goalsFor({ ...stocked, water: 3.1 }, 0.5)).toContain("gather");
+  });
+
+  it("offers gather when rounding could hide a real shortfall", () => {
+    // 5.96 fungus shows as 6.0; 0.549 energy shows as 0.55 with a water target of 4.
+    expect(goalsFor({ ...stocked, fungus: 6 })).toContain("gather");
+    expect(goalsFor({ ...stocked, water: 3.2 }, 0.55)).toContain("gather");
+  });
+
+  it("keeps the emergency refill menu gather-only", () => {
+    expect(goalsFor({ ...stocked, water: 1 }, 0.4)).toEqual(["gather"]);
   });
 });

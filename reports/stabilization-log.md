@@ -1,0 +1,200 @@
+# Stabilization log
+
+## 2026-11-30 run 1 (investigation only, nothing shipped)
+
+Release state: PR #13 (`4e302e8`) deployed as version `b4d8e69a`; rollback target `585e8742`. Its create path is not observed yet (text generation stays on cooldown until 00:00 UTC), so this run ships nothing.
+
+**Promise tested:** the live feed line "mapped a rich water seam [new]" marks a real find.
+
+**Evidence vs reality**
+
+- Code: `gather()` in `src/sim/engine.ts` adds a `discovery` event on `rng.chance(0.035)` for any successful gather. It checks neither novelty nor richness beyond the 0.08 gather floor.
+- Live snapshot at T3,437,595: 331,244 discoveries summed over 100 bots. 166 of 632 tidal tiles sit below 0.2 richness and still produce "rich" seam lines.
+- Feed: 7 of the last 28 events are seam lines, all water, from bots refilling water.
+
+**Conflict, patch held:** "discovery" feeds `agent.discoveries`, the world diary, and `facilitate_extension` in the NullClaw policy (`discoveries + artifactsTouched`). A novelty rule would change policy input, so the intended meaning needs a decision first.
+
+**Falsifying case for a future fix:** a bot gathering the same depleted tidal tile 1,000 times should log zero "rich seam" events.
+
+**Unchained verifications:** none run; this run read code and the live snapshot only.
+
+**Technical vs user improvement:** no change shipped; PR #13 already restored decisions (100/100 scripts updated within 2,000 ticks after deploy, was min 88k ticks stale).
+
+### Ticket ranking (RICE: reach x impact x confidence / effort; friction, regression risk and maintenance cost noted)
+
+| #   | Ticket                                                                                                         | Reach        | Impact | Conf   | Effort | Score  | Regression risk         |
+| --- | -------------------------------------------------------------------------------------------------------------- | ------------ | ------ | ------ | ------ | ------ | ----------------------- |
+| 1   | Verify #13 create path after 00:00 UTC: creates commit, failures fall back, curiosity cooldown applies         | all bots     | high   | high   | low    | top    | none (read-only)        |
+| 2   | Clef chooses `gather` for 97/100 bots when given the full menu; water stock target 3 keeps every bot refilling | all bots     | high   | medium | medium | high   | medium (economy tuning) |
+| 3   | Discovery events fire on a dice roll, not novelty (this run)                                                   | every viewer | medium | high   | low    | high   | medium (policy input)   |
+| 4   | Stat tiles show cumulative saturated metrics: MEAN PATH 777,149, REGIONS 100.0                                 | every viewer | low    | high   | low    | medium | low                     |
+| 5   | Retryable text-generation errors (5xx, invalid response JSON) still hold world time for a retry                | all bots     | medium | medium | medium | medium | medium                  |
+| 6   | Artifacts decay to zero health in about 1,400 ticks, so almost none get adopted                                | all bots     | medium | low    | high   | low    | high                    |
+
+## 2026-11-29 23:33 UTC, run 2 (investigation only, nothing shipped)
+
+Ticket 1 (#13 create path) is not observable yet: text generation stays on cooldown until 00:00 UTC. Decisions keep flowing: max script age 1,860 ticks, `lastError` empty, A039 still at 71 artifacts (no new copies).
+
+**Promise tested:** once a bot holds its stock targets, it picks work other than gathering.
+
+**Evidence vs reality (live snapshot T3,438,864)**
+
+- 98/100 bots run goal `gather` with hold 4 (four 600-tick macroturns); 69 use `forage` = `[gather-local, seek-resource]`.
+- All 98 hold every non-water material at its target of 6; 93/98 hold water at its target of 3; 98/98 can build.
+- Result: `gather-local` fails ("precondition failed", 38 bots) or `seek-resource` walks toward water, the lowest fill ratio. A 40-minute no-op loop.
+- Cause: `decisionObservation` shows inventory but not `materialStockTarget` (water 3, others 6), and `decisionRequest` offers `gather` even when every stock is full, so Clef sees gathering as useful.
+
+**Candidate fix (held):** in `decisionRequest`, leave `gather` out of the goal menu when no emergency applies and every material meets its stock target. Constants: water target 3 (4 below 0.55 energy), other targets 6. Falsifying case: a bot with water 3.1 and 6.3 of each other material must not get `gather` in its menu; a bot with fungus 2 must.
+
+**Why held:** it moves ~98 bots toward build, inspect, and maintain at once (artifact cap 140, capacity eviction), a broad economy shift. #13 is not observed through its create path yet; do not stack releases.
+
+**Unchained verifications:** none; read-only snapshot analysis.
+
+### Ranking update
+
+1. Observe #13 create path after 00:00 UTC (unchanged, top).
+2. Gather no-op loop (this run): confidence raised to high; effort low; regression risk medium-high. Ship only after #1 is observed, behind a replay of the decision request.
+3. Discovery events on a dice roll (run 1, held).
+4. Cumulative stat tiles (MEAN PATH 777,746, REGIONS 100).
+5. Retryable text errors hold world time.
+6. Artifact decay too fast for adoption.
+
+## 2026-11-30 00:33 UTC, run 3 (verification only, nothing shipped)
+
+**Promise tested:** #13 keeps bot decisions working across the 00:00 UTC quota reset, when create and build need text again.
+
+**Evidence (live snapshot T3,442,368, health at the same time)**
+
+- No decision discarded: max script age 2,399 ticks, `lastError` empty, no "kept …" events.
+- Create fallback works: A086 spent a creative attempt 997 ticks ago and still has curiosity 1.0, so a create without text became explore and the cooldown applied.
+- Crafts complete: A022 crafted Fungal Moisture-Signaling Patch at T3,442,220; 6 bots reset curiosity.
+- Harness² rounds resumed in the open window: 39 → 41.
+- Build guard holds: artifacts fell 71 → 56, all A039, no new copies.
+
+**Technical verification vs user improvement:** #13 is verified technically. The visible gain is small: text generation hit a daily-scope block about 33 minutes after the reset (111 calls today), and `generationBlockedUntil` is now 2026-12-01 00:00 UTC. Builds, creates and the world diary get no text for about 23.5 hours a day; the diary stays at 8 entries with "Text generation provider is on cooldown".
+
+**Conflict recorded, no patch:** whether the block is a 402 (credits) or a daily 429 is unknown; the worker stores only the cooldown, not the status. The remedy is an owner decision (credits, model, or call budget), outside this loop's no-settings scope.
+
+**Ticket 2 (gather no-op) stays held:** with text blocked, removing `gather` would push ~98 bots into spec-less builds (up to one standing copy per station each, 6 stations, cap 140), causing capacity-eviction churn.
+
+### Ranking update
+
+1. Text-model daily block within ~33 min of reset (owner decision; record status code next time it trips). New, top.
+2. Gather no-op loop (held; revisit once text is available most of the day).
+3. Discovery events on a dice roll (held).
+4. Cumulative stat tiles (MEAN PATH, REGIONS).
+5. Retryable text errors hold world time.
+6. Artifact decay too fast for adoption.
+   Closed: observe #13 create path (verified this run).
+
+## 2026-11-30 ~01:33 UTC, run 4 (investigation only, nothing shipped)
+
+**Promise tested:** the stat tiles MEAN PATH and REGIONS tell a viewer something about the world now.
+
+**Trace:** `recordTrail` (`src/sim/engine.ts:774`) adds each step to `agent.trajectory.pathLength` and each new 10×10 cell to `regionsVisited`; neither ever resets. `calculateMetrics` (`engine.ts:1743`) averages them over bots; `src/main.ts:787-788` prints them with one decimal. The bot card (`main.ts:746-747`) shows the same lifetime values per bot.
+
+**Expected vs reality:** the tiles read as current activity; they are lifetime totals. MEAN PATH 777,749 and growing without bound; REGIONS 100.0 = every bot has seen every cell of a 100-cell grid, so the tile can never move again. Values are correct for their definition.
+
+**Conflict recorded, patch held:** these look like research measures from the SwarmWorld-style metric set (mean path length, regions visited). Changing them to windowed values alters the metrics contract (`WorldMetrics`, public snapshot); relabeling as LIFETIME is a cosmetic gain. The owner decides whether they should be windowed (e.g. last 3,600 ticks) or relabeled.
+
+**Falsifying case for a future fix:** if windowed, a bot that stands still for the whole window must add 0 path and 1 region.
+
+**Plan for ticket 1 (text-model block cause):** the provider message appears only in the `lastError` written by the first batch after the block trips, between 00:00 and ~00:33 UTC; later batches overwrite it with "text generation on cooldown". The run that fires around 23:33 UTC should start one background poll of `/api/health` every 15 s from 23:59 to 00:45 UTC, keep every distinct `lastError`, then stop. No code change needed.
+
+**Unchained verifications:** none; code read only.
+
+### Ranking (unchanged order)
+
+1. Text-model daily block within ~33 min of reset (capture status at next reset, then owner decision).
+2. Gather no-op loop (held).
+3. Discovery events on a dice roll (held).
+4. Lifetime stat tiles (this run; held for owner intent).
+5. Retryable text errors hold world time.
+6. Artifact decay too fast for adoption.
+
+## 2026-11-30 02:33 UTC, run 5 (investigation only, nothing shipped)
+
+**Promise tested:** world time advances about 1 tick per second even when the text provider fails (ticket 5: retryable text errors make `maybeAskModel` return false, so `alarm()` skips the advance).
+
+**Evidence (tick vs `lastAdvancedAt` and wall clock across this session's snapshots):**
+
+| Window (UTC)                                  | Ticks | Seconds | Rate    |
+| --------------------------------------------- | ----- | ------- | ------- |
+| 22:38–23:12 (includes the #13 deploy restart) | 1,910 | 2,038   | 0.937/s |
+| 23:12–23:33                                   | 1,269 | 1,272   | 0.998/s |
+| 23:33–00:33 (text open after the reset)       | 3,504 | 3,597   | 0.974/s |
+| 00:33–02:33                                   | 7,083 | 7,202   | 0.983/s |
+
+**Expected vs reality:** the window with live text calls lost about 93 s in an hour, close to the steady-state overhead (1.7% at 00:33–02:33). No retry freeze appears. The code path still exists, but with text blocked about 23.5 h a day its reach stays small.
+
+**Decision:** no patch; ticket 5 moves down. Re-measure after the next 00:00 UTC reset alongside the ticket 1 capture.
+
+**Health:** `lastError` empty, 400 calls today, #13 still behaving.
+
+**Unchained verifications:** none; arithmetic on recorded snapshots.
+
+### Ranking
+
+1. Text-model daily block within ~33 min of reset (capture at next reset).
+2. Gather no-op loop (held).
+3. Discovery events on a dice roll (held).
+4. Lifetime stat tiles (held for owner intent).
+5. Artifact decay too fast for adoption.
+6. Retryable text errors hold world time (measured: no visible freeze; re-check at reset).
+
+## 2026-11-30 03:33 UTC, run 6 (investigation only, nothing shipped)
+
+**Promise tested:** a built artifact lasts long enough for other bots to find and adopt it.
+
+**Trace:** `advanceArtifacts` (`src/sim/engine.ts`) cuts health by `0.0007 + contamination × 0.0009` every tick; service stops below 0.05. A perfect artifact on clean ground serves for at most ~1,357 ticks and reaches zero at 1,429 ticks. Live check: A039's copies went 1.00 → 0.56 in 626 ticks and hit 0.00 within ~1,400.
+
+**History:** the rate dates from launch (`126f900`, 2026-08-29), when ticks were already 1 s (`ALARM_INTERVAL_MS` "1000"), so wall-clock lifetime (~24 min) never changed. What changed: `8ee4a22` (2026-10-20) moved the macroturn to 600 ticks (10 min). Measured in bot decisions, an artifact went from many macroturns of life to ~2.4. Bots mostly hold 4 macroturns, so a holding bot can miss an entire artifact lifetime nearby.
+
+**Expected vs reality:** adoption runs at 3%; 2 of 65 artifacts had any adopter at session start; the ranking page shows 0 artifacts made for the top 11 bots.
+
+**Conflict recorded, patch held:** the candidate fix is one constant (0.0007 → 0.00007, ~4 h life, ~24 macroturns), but it rebalances the economy: more standing artifacts against the 140 cap, longer-held build-guard slots, more service flux, shifted Gini/ranking inputs. The intended artifact lifespan relative to the 10-min macroturn is an owner decision.
+
+**Falsifying case for a future fix:** with the new rate, an untouched artifact on clean ground must still serve (health > 0.05) at 6 macroturns (3,600 ticks) and must reach zero before the 21,600-tick erosion window ends.
+
+**Possible shared cause (unconfirmed, one occurrence):** a constant set against the old decision cadence did not move with the 600-tick macroturn. Other tick-denominated windows exist (erosion 21,600, forgetting 43,200, diary 3,600); none is shown to be wrong yet. Record a design todo only if a second constant proves mis-scaled.
+
+**Unchained verifications:** none; code, git history, and earlier snapshots only.
+
+### Ranking
+
+1. Text-model daily block within ~33 min of reset (capture at next reset).
+2. Gather no-op loop (held).
+3. Artifact life ~2.4 macroturns (this run; held for owner intent; design todo opened).
+4. Discovery events on a dice roll (held).
+5. Lifetime stat tiles (held for owner intent).
+6. Retryable text errors hold world time (measured: no visible freeze).
+
+## 2026-11-30 04:33 UTC, run 7 (investigation only, nothing shipped)
+
+**Promise tested:** the Craft Tree lists each skill once, under its real recipe. Trigger: the owner's screenshot shows "Fungal Tidal Resonance" under WATER + CELLULOSE and "Tidal Fungal Resonance" under WATER + FUNGUS.
+
+**Evidence (live `actionLibrary`, 17 recipe skills):**
+
+- The screenshot pair is two different skills: `a-1w3up5d` "Tidal Fungal Resonance" (A036, water + fungus) and `a-1ma1lef` "Fungal Tidal Resonance" (A053, cellulose + water). Each sits under its true recipe. No rendering bug.
+- One true name collision: `a-33gmqi` (A011) and `a-1n2yteq` (A022), both "Fungal Tidal Aquifer", both fungus + water, with different programs.
+- `registerAction` (`src/sim/action-sandbox.ts`) dedups on program signature, not name, so the second registration is a distinct behavior by design. Clef sees each by id plus algorithm.
+
+**Expected vs reality:** promise holds. The only gap is cosmetic: two identical display names under one pairing on the Craft Tree.
+
+**Decision:** no patch. Renaming or rejecting same-name skills would change the novelty rule (behavior, not name), a design call. Logged as a low-friction UX note.
+
+**Health (T3,456,516):** max script age 2,397, `lastError` empty, 697 calls today. Goals: gather 97, explore 3, build 0.
+
+**New finding, artifact count falling:** 71 (T3,435,685) → 56 (T3,442,368) → 11 (T3,456,516). Before #13, A039 was frozen in a build script and supplied every artifact. Now it re-decides like the rest and the build guard blocks its unadopted copies, while no bot chooses `build`. With artifacts living ~24 min (ticket 3), the world is heading to zero artifacts. #13 fixed real bugs, but this side effect makes tickets 2 and 3 more urgent; both still need an owner call before any patch.
+
+**Unchained verifications:** none; live snapshot and code read only.
+
+### Ranking
+
+1. Gather no-op loop: no bot builds, artifacts 71 → 11 since #13 (raised; owner call on menu change).
+2. Artifact life ~2.4 macroturns (raised with 1; owner call on lifespan).
+3. Text-model daily block within ~33 min of reset (capture at next reset).
+4. Discovery events on a dice roll (held).
+5. Lifetime stat tiles (held for owner intent).
+6. Retryable text errors hold world time (measured: no visible freeze).
+7. Same-name skills under one recipe pairing on the Craft Tree (cosmetic, new).

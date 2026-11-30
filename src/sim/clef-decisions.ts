@@ -1,4 +1,5 @@
-import type { AgentDirective } from "./types";
+import type { AgentDirective, MaterialKind } from "./types";
+import { stockTarget } from "./engine";
 import { actionIdForGoal, assignableActionIcons } from "./action-sandbox";
 import { CLEF_MODEL, ClefDecisionError, createClefClient } from "./clef-client";
 import { applyHarnessToQuestions, applySkillTriggers, harnessState } from "./harness";
@@ -49,6 +50,13 @@ export function decisionRequest(observation: Record<string, unknown>): DecisionR
   const inventory = observation.inventory as Record<string, number>;
   const lowReserve = Number(observation.energy) < 0.55 && inventory.water < 1.5;
   const emergencyWater = !commitment && lowReserve;
+  // Gathering stops once every stock meets its target, so offering it then buys a no-op hold.
+  // The observation rounds inventory to 0.1 and energy to 0.01; a half-step margin keeps a real
+  // shortfall hidden by rounding from removing gather.
+  const stocked = Object.entries(inventory).every(
+    ([material, amount]) =>
+      amount >= stockTarget(material as MaterialKind, Number(observation.energy) - 0.005) + 0.05,
+  );
   const goals: Record<string, string> = commitment
     ? {
         [commitment.mode === "creative" ? "create" : "craft"]:
@@ -60,8 +68,12 @@ export function decisionRequest(observation: Record<string, unknown>): DecisionR
         ? { create: "Start the required physical two-material experiment to satisfy curiosity." }
         : {
             explore: "Explore terrain and locate useful matter or artifacts.",
-            gather:
-              "Gather matter. Refill water when energy is below 0.55 and water inventory is below 1.5. Avoid water when inventory reaches 3.",
+            ...(stocked
+              ? {}
+              : {
+                  gather:
+                    "Gather matter. Refill water when energy is below 0.55 and water inventory is below 1.5. Avoid water when inventory reaches 3.",
+                }),
             build:
               "Construct an artifact from carried matter near its matching processing station.",
             inspect: "Inspect an inherited artifact and verify its actual service.",
