@@ -322,3 +322,7 @@ The owner's instruction removes the owner-call gate on held fixes; verified fixe
 6. Committed crafters cannot refill water (new, 1 bot).
 7. Retryable text errors hold world time (no visible freeze).
 8. Same-name skills on the Craft Tree (cosmetic).
+
+## 2026-11-30 ranking review (owner request)
+
+Full analysis: `reports/ranking-analysis-2026-11-30.md`. Live page matches `/api/hierarchy` (788 links, Gini 0.80, top 10% 63%, transitivity 0.91, King A011). New ticket: the "beyond chance" null model shuffles links across all bots, but 95% of links are `learn` and can only target skill authors; a per-act-type null would test concentration fairly (methodology change, held).
