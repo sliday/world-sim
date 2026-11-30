@@ -480,3 +480,29 @@ Full analysis: `reports/ranking-analysis-2026-11-30.md`. Live page matches `/api
 3. Spend vs $1.50 estimate (24-h total ~11:34 UTC Dec 1).
 4. Local-perception inspect gap (held); null model (held); minor tickets.
    Closed: fork spam (#28, verified).
+
+## 2026-11-30 run 22 (observation only; #28 under an hour live)
+
+**Promise tested:** building resumes under the fork guard.
+
+**Evidence (T3,504,391, ~53 min after #28):** 1 build (a fork) since the switch; 20 bots hold standing unadopted artifacts that block 1–5 stations each; 4 bots chose `build`, 3 of them hit `build-local precondition failed`. The 121 unused standing artifacts sit at health 0.40–0.99 (median 0.62); at 0.00007 wear per tick they cross 0.08 in ~4,500 ticks (weakest) to ~7,700 ticks (median), about 1.5–2.5 h at 0.85 ticks/s. `lastError` empty.
+
+**Read:** on track for the ~23:00 UTC check; no patch.
+
+## 2026-11-30 run 23 (observation only)
+
+**Promise tested:** building resumes under the fork guard (#28).
+
+**Evidence (T3,507,306):** 8 builds since the switch, 7 in the last 3,000 ticks, from 6 bots (before #28, two bots made most forks). Unused standing artifacts: 125, health min 0.19 / median 0.43 (an hour ago 0.40 / 0.62). Bots blocked: 24 (up from 20, since each new build blocks its builder until adopted). 8 bots chose `build`, 6 hit the guard. `lastError` empty.
+
+**Read:** building has resumed at a spread-out, low rate; the guard behaves as designed. Final check at ~23:00 UTC.
+
+## 2026-11-30 run 24 (observation only: spend check)
+
+**Promise tested:** DeepSeek text costs about $1.50/day (estimate given before the owner approved #20).
+
+**Evidence (9.99 h since the 11:34 UTC switch):** total cost +$1.150 → **$2.76/day** for all models; the Clef-only baseline before the switch was $0.95/day (12.9 h), so DeepSeek adds **~$1.81/day** (+21% over the central estimate, well under the $8.10 ceiling). Calls ~12,100/day against the 21,600 cap; $0.228 per 1,000 calls. `lastError` empty.
+
+**Other:** extinct skills 191 → 277 since the library filled (~12 evictions/h); the 128-fossil archive now rolls over, so the oldest skills' learn links leave the ranking as documented.
+
+**Read:** spend is within the stated range; no patch. Full 24-h figure due ~11:34 UTC Dec 1.
