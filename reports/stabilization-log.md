@@ -198,3 +198,31 @@ Ticket 1 (#13 create path) is not observable yet: text generation stays on coold
 5. Lifetime stat tiles (held for owner intent).
 6. Retryable text errors hold world time (measured: no visible freeze).
 7. Same-name skills under one recipe pairing on the Craft Tree (cosmetic, new).
+
+## 2026-11-30 05:33 UTC, run 8 (shipped PR #14)
+
+**Promise tested:** bots with full stocks pick productive work, and the world keeps building artifacts.
+
+**Evidence before:** live artifacts 0 (71 → 56 → 11 → 0 since #13); total builds stuck at 8,979 for 5 hours; 100/100 bots build-ready; goals gather 98, explore 2, build 0. A039 left its frozen build script after #13 and its goal became gather, so `seek-resource` walks to resources and `build-local` never reaches a station. The build guard is not the blocker: A039's copies had already decayed.
+
+**Intent:** explicit in the bot prompt ("once water inventory reaches 3, choose … build, inspect, maintain, explore, craft, or create") and in `gather()`, which refuses at the stock target. The Clef menu offering gather contradicted both. The owner does not answer questions, so holding for an owner call would hold forever.
+
+**Change:** `decisionRequest` drops gather from the goal menu when no emergency applies and every stock meets `stockTarget` (now exported from the engine; water 3, or 4 below 0.55 energy; others 6), with a half-rounding-step margin because the observation rounds inventory to 0.1 and energy to 0.01. Emergency menu unchanged.
+
+**Falsifying case:** water 3.1 + 6.3 of each other material at energy 0.72 must not see gather (failed on old code, passes now); fungus 2, fungus 6.0 (rounded), or energy 0.55 with water 3.2 must see gather; emergency stays gather-only.
+
+**Checks:** consumers checked: harness `require gather` guard fires only below 1.5 water and guards skip absent labels; single-option menus resolve locally. fx review reproduced the rounding edge; fixed. Full suite 348 pass, vp check, tsc, build, CI green (3 checks). Deployed `1d347c89`; rollback target `b4d8e69a`; smoke: root 200, health ok.
+
+**Observed after deploy (live, 1-min samples):** new code active ~05:49 UTC. Goals moved from gather 98 / explore 2 to gather 71 / craft 18 / explore 11 by 05:59; first build at ~06:00 (total builds 8,979 → 8,980, artifacts 0 → 1). Gather drifts back to the mid-70s as crafts spend ingredients below target, which is the intended reason to gather. No errors; ticks ~1/s.
+
+**Technical vs user improvement:** technically verified. Visible gain so far: bots craft and explore again and the artifact count left zero. Whether builds recover to a steady artifact population is not yet shown; artifact life is still ~24 min (ticket 3).
+
+### Ranking
+
+1. Artifact life ~2.4 macroturns (owner intent; now the main limit on artifact count).
+2. Text-model daily block within ~33 min of reset (capture at next reset).
+3. Discovery events on a dice roll (held).
+4. Lifetime stat tiles (held for owner intent).
+5. Retryable text errors hold world time (measured: no visible freeze).
+6. Same-name skills on the Craft Tree (cosmetic).
+   Closed: gather no-op loop (#14).
