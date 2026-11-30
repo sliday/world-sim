@@ -442,3 +442,27 @@ Full analysis: `reports/ranking-analysis-2026-11-30.md`. Live page matches `/api
 4. Local-perception inspect gap (held); null model (held).
 5. Minor: discovery dice roll, lifetime stat tiles, crafter water, same-name skills.
    Closed: used artifacts lost at capacity (#26, verified).
+
+## 2026-11-30 run 19 (investigation only; #26 still inside its observation hour)
+
+**Promise tested:** forks are inheritance (building on others' work), not a way to fill the world with unused copies.
+
+**Evidence (live T3,495,877, last 3,600 ticks):** 47 builds, all forks (0 gen-1), from 12 bots; 2 of 47 used or adopted. A004 forked 15 times (program `gather-local, seek-resource, build-local`, hold 4), A051 11 times. Standing: 140 = cap, 120 unused. Each fork spends 5 material + 1.5 water and adds a weight-3 `fork` link to the parent author, so fork volume churns the capped pool and inflates prestige.
+
+**Cause:** `build()` applies the #13 guard only when `!canFork`; a bot at a station next to another bot's artifact can fork every time its program reaches `build-local`.
+
+**Candidate fix (held until #26 has a clean hour):** apply the same guard to forks: no new artifact at a station while the bot's own standing (health > 0.08) unadopted artifact from that station exists, fork or not.
+
+**Falsifying case:** a bot standing next to another bot's artifact, holding one standing unadopted fork of its own at that station, must not fork again; once its fork gains an adopter, it may.
+
+**Intent check:** README calls artifacts "physically encountered" and keeps "executable lineage"; nothing promises unlimited forks per bot. The guard's stated purpose ("an agent does not pile up fresh copies") covers this case.
+
+## 2026-11-30 run 20 (shipped: build guard covers forks)
+
+**Precondition:** #26 clean for over an hour: 75 capacity removals since deploy, 0 used or adopted; used/adopted standing 20 → 25; no errors.
+
+**Change (planned in run 19):** `build()` drops `!canFork &&` from the guard, so a fork also fails while the bot's own standing unadopted artifact from that station exists. Health 0.08 unchanged.
+
+**Falsifying case (new test):** a bot next to another bot's artifact forks once (generation 2); a second fork fails ("build-local precondition failed"); after its fork gains an adopter, it forks again. Fails on the old code (two forks), passes now. Suite 352 pass.
+
+**Expected live effect:** fork rate drops from 47/hour (A004 15, A051 11) to at most one standing unadopted artifact per bot per station; unused share of the 140 cap should fall as churn slows.

@@ -779,6 +779,42 @@ describe("deterministic consequence layer", () => {
     expect(agent.script.lastResult).toBe("seeking water");
   });
 
+  it("does not fork again while its own fork at that station stands unadopted", () => {
+    const world = createInitialWorld(260826081, 0);
+    const agent = world.agents[0]!;
+    const station = world.stations.find((candidate) => candidate.kind === "assay")!;
+    agent.inventory.water = 30;
+    agent.inventory.fungus = 30;
+    agent.directive = { ...agent.directive, goal: "build", targetMaterial: "fungus" };
+    agent.script = { ...agent.script, actionId: "fabricate", program: ["build-local"] };
+    const stand = () => {
+      agent.x = station.x;
+      agent.y = station.y;
+      agent.scriptCursor = 0;
+    };
+    stand();
+    advanceWorld(world, 1);
+    const parent = world.artifacts.at(-1)!;
+    parent.creatorId = "A099";
+    parent.authors = ["A099"];
+
+    stand();
+    advanceWorld(world, 1);
+    const own = () => world.artifacts.filter((artifact) => artifact.creatorId === agent.id);
+    expect(own()).toHaveLength(1);
+    expect(own()[0]!.generation).toBe(2);
+
+    stand();
+    advanceWorld(world, 1);
+    expect(own()).toHaveLength(1);
+    expect(agent.script.lastResult).toBe("build-local precondition failed");
+
+    own()[0]!.adopters.push("A005");
+    stand();
+    advanceWorld(world, 1);
+    expect(own()).toHaveLength(2);
+  });
+
   it("retires an unused artifact before a used one when the world is full", () => {
     const world = createInitialWorld(260826081, 0);
     const agent = world.agents[0]!;

@@ -1103,10 +1103,10 @@ function build(agent: Agent, state: WorldState, rng: Rng): boolean {
     parent &&
     distanceSquared(agent, parent) <= 16 &&
     parent.authors[0] !== agent.id;
-  // An agent does not pile up fresh copies: while its own standing artifact from this station
-  // has no adopter, a new build there fails. The agent keeps its program until its hold ends.
+  // An agent does not pile up artifacts, forks included: while its own standing artifact from this
+  // station has no adopter, a new build or fork there fails. The agent keeps its program until its
+  // hold ends.
   if (
-    !canFork &&
     state.artifacts.some(
       (artifact) =>
         artifact.creatorId === agent.id &&
