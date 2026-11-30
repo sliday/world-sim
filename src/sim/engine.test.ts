@@ -779,6 +779,37 @@ describe("deterministic consequence layer", () => {
     expect(agent.script.lastResult).toBe("seeking water");
   });
 
+  it("keeps an untouched artifact working for several macroturns before it wears out", () => {
+    const world = createInitialWorld(260826081, 0);
+    const agent = world.agents[0]!;
+    const station = world.stations.find((candidate) => candidate.kind === "assay")!;
+    agent.inventory.water = 10;
+    agent.inventory.fungus = 10;
+    agent.directive = { ...agent.directive, goal: "build", targetMaterial: "fungus" };
+    agent.script = { ...agent.script, actionId: "fabricate", program: ["build-local"] };
+    agent.x = station.x;
+    agent.y = station.y;
+    agent.scriptCursor = 0;
+    advanceWorld(world, 1);
+    const artifact = world.artifacts.at(-1)!;
+    // A heal controller would restore its own health; this test measures wear alone.
+    artifact.controller = { ...artifact.controller, action: "signal" };
+    world.agents = [];
+    const tile = world.terrain[artifact.y * 96 + artifact.x]!;
+
+    for (let tick = 0; tick < 6 * MODEL_MACROTURN_INTERVAL_TICKS; tick += 1) {
+      tile.contamination = 0;
+      advanceAgentFreeWorld(world, 1);
+    }
+    expect(artifact.health).toBeGreaterThan(0.05);
+
+    for (let tick = 0; tick < 18_000; tick += 1) {
+      tile.contamination = 0;
+      advanceAgentFreeWorld(world, 1);
+    }
+    expect(artifact.health).toBe(0);
+  });
+
   it("refills drained tidal water toward local moisture at a bounded tidal rate", () => {
     const world = createInitialWorld(260826081, 0);
     world.agents = [];

@@ -1368,7 +1368,7 @@ function sensorValue(artifact: Artifact, tile: Tile): number {
 function advanceArtifacts(state: WorldState, rng: Rng): void {
   for (const artifact of state.artifacts) {
     const tile = tileAt(state, artifact.x, artifact.y);
-    artifact.health = Math.max(0, artifact.health - 0.0007 - tile.contamination * 0.0009);
+    artifact.health = Math.max(0, artifact.health - 0.00007 - tile.contamination * 0.00009);
     let service = 0;
     if (sensorValue(artifact, tile) >= artifact.controller.threshold && artifact.health > 0.05) {
       const strength = artifact.performance * artifact.health * MAX_ARTIFACT_ACTUATION;

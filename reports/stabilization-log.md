@@ -265,3 +265,37 @@ Ticket 1 (#13 create path) is not observable yet: text generation stays on coold
 **Root cause not fixed (held):** the diary never gets a slot because the text model blocks ~33 min after each UTC reset. It belongs with ticket 2 (text-model block).
 
 **Technical vs user improvement:** the panel now shows its age, so the screen matches reality; the diary content itself is still stale.
+
+## 2026-11-30 08:33 UTC, run 11 (investigation only, nothing shipped)
+
+**Release check:** #16 (diary age label) verified live last run; health clean at T3,470,545: `lastError` empty, 1,618 calls today, 10 artifacts (up from 4), 1,113 completed crafts.
+
+**Promise tested:** the World Diary gets a chance to write when text generation reopens after 00:00 UTC.
+
+**Trace:** `maybeWriteWorldDiary` (`worker/index.ts:1501`) defers by one macroturn (600 ticks) on cooldown, cap, or failure (`deferWorldDiary`, line 1605). The ~33-min open window gives about three attempts a night. A failed attempt stores its message in `last_error`, but the next cooldown deferral overwrites it within 10 min, so the reason for 20 nights of failures is unrecorded. The midnight capture plan (run 4) should log `worldDiaryLastError` alongside `lastError`.
+
+**New finding, unbounded diary event table:** `appendDiaryEvent` inserts every feed event into `world_diary_events`; rows are deleted only after a successful diary write (line 1594). None has succeeded since T1,857,045, so ~1.6M ticks of events remain, and each 10-min attempt runs `COUNT … GROUP BY` and `SELECT … LIMIT 80` over the whole range. Preliminary size: discoveries alone ~0.095/tick (2,637 over 27,875 ticks) → ~152k rows, ~18 MB; with decision and pre-#13 failure events plausibly 150k–650k rows (18–80 MB). Growth ~8k–35k rows/day. Unmeasured: the actual row count (no endpoint exposes it).
+
+**Decision:** no patch. Capping rows would change the diary's interval event counts (a design call), and the size is far from Durable Object limits. A diary success clears the table, so fixing the text-model block (ticket 1 below) would also fix this.
+
+**Unchained verifications:** none; code read plus counter arithmetic.
+
+### Ranking
+
+1. Text-model daily block (~33 min after reset): blocks decisions' text, the diary, and indirectly the diary table cleanup. Capture `lastError` + `worldDiaryLastError` at the next reset.
+2. Artifact working life ~24 min (held; no stated intent).
+3. Unbounded `world_diary_events` growth (new; cleared by any diary success).
+4. Discovery events on a dice roll (held).
+5. Lifetime stat tiles (held).
+6. Retryable text errors hold world time (no visible freeze).
+7. Same-name skills on the Craft Tree (cosmetic).
+
+## 2026-11-30, owner said "auto-deploy" / "auto-commit" (shipped artifact working life)
+
+The owner's instruction removes the owner-call gate on held fixes; verified fixes now ship. First: ticket 2, artifact working life.
+
+**Change:** `advanceArtifacts` wear `0.0007 + contamination × 0.0009` per tick → `0.00007 + contamination × 0.00009`. A clean artifact now works ~14,300 ticks (~4 h, ~24 macroturns) instead of ~1,429 (~24 min, ~2.4 macroturns). Erosion window (21,600 untouched ticks after death) and service cutoff (0.05) unchanged, so a dead artifact still erodes within ~10 h of its last touch.
+
+**Falsifying case (new test):** an untouched `signal` artifact on clean ground keeps health > 0.05 after 3,600 ticks and reaches 0 within 21,600. Fails on the old rate (0 at 3,600), passes now.
+
+**Expected effects:** more standing artifacts (cap 140 unchanged; builds run ~4/h now), the build guard holds each bot's unadopted-copy slot longer, more service flux, ranking inputs shift as artifacts get more contact. Rollback: previous version.
