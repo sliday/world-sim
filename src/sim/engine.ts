@@ -805,9 +805,14 @@ function gather(agent: Agent, state: WorldState, rng: Rng): boolean {
   return true;
 }
 
-function materialStockTarget(agent: Agent, material: MaterialKind): number {
-  if (material === "water") return agent.energy < 0.55 ? 4 : 3;
+/** How much of a material an agent stocks before gathering it stops. */
+export function stockTarget(material: MaterialKind, energy: number): number {
+  if (material === "water") return energy < 0.55 ? 4 : 3;
   return 6;
+}
+
+function materialStockTarget(agent: Agent, material: MaterialKind): number {
+  return stockTarget(material, agent.energy);
 }
 
 function materialStockSatisfied(agent: Agent, material: MaterialKind): boolean {
