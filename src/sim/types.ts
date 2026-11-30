@@ -405,6 +405,8 @@ export interface WorldState {
     lastError?: string;
     decisionBlockedUntil?: number;
     generationBlockedUntil?: number;
+    /** The text model the current generation cooldown applies to. */
+    generationModel?: string;
     holdWakeUps: number;
     holdSkipsScheduled: number;
   };
