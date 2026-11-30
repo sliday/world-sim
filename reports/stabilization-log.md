@@ -415,17 +415,3 @@ Full analysis: `reports/ranking-analysis-2026-11-30.md`. Live page matches `/api
 **Watcher note:** the first watcher never fired (zsh does not word-split `$out`), and Python's default user agent got HTTP 403 from the site. Use a browser user agent for scripted reads.
 
 **Ranking:** 1. tick rate 0.82/s since text runs all day; 2. spend $2.63/day vs $1.50 estimate (24-h check); 3. local-perception inspect gap (held); 4. A063 same-name copies; 5. null model (held); 6. minor tickets. Closed: skill-eviction prestige loss (#22, verified).
-
-## 2026-11-30 run 17 (shipped: tick spacing from tick start)
-
-**Promise tested:** the world advances about one tick per second (memory: 1 s tick, `ALARM_INTERVAL_MS` 1000).
-
-**Evidence:** live 106 ticks in 120 s = 0.88/s (16 model calls, no errors); 0.82/s over the first hour of paid text; ~0.98/s before text ran all day.
-
-**Cause:** `alarm()` sets the next alarm in `finally` as `Date.now() + interval`, counted from when the tick's work ends. Model calls (Clef ~1 s, DeepSeek ~2–3 s), persistence and broadcast all stretch the period.
-
-**Change:** record `startedAt` at the top of `alarm()` and set `startedAt + interval`. Work under 1 s no longer stretches the clock; a longer tick sets a past time, which fires at once, so it loses only the overrun. Rate cannot exceed 1/s, so no catch-up bursts.
-
-**Call-cap check (memory rule):** ticks +≤13% → decisions and calls +≤13%: ~11k → ≤12.5k/day against the 21,600 cap; spend ~$2.6 → ~$3/day.
-
-**Falsifying case:** a live rate after deploy no higher than 0.88/s, or any rate above 1.0/s, fails the change.
