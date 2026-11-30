@@ -812,6 +812,25 @@ describe("deterministic consequence layer", () => {
     expect(world.artifacts).toHaveLength(140);
     expect(world.artifacts.some((artifact) => artifact.id === oldestUsed)).toBe(true);
     expect(world.artifacts.some((artifact) => artifact.id === unused)).toBe(false);
+
+    // When every older artifact is in use, the oldest goes and the new build survives.
+    for (const artifact of world.artifacts) {
+      artifact.uses = Math.max(artifact.uses, 1);
+      if (!artifact.adopters.length) artifact.adopters = ["A005"];
+    }
+    const oldest = world.artifacts[0]!.id;
+    agent.inventory.water = 20;
+    agent.inventory.fungus = 20;
+    agent.x = station.x;
+    agent.y = station.y;
+    agent.scriptCursor = 0;
+    const buildsBefore = agent.builds;
+    advanceWorld(world, 1);
+    expect(agent.builds).toBe(buildsBefore + 1);
+    const newest = world.artifacts.at(-1)!;
+    expect(newest.uses).toBe(0);
+    expect(newest.builtAt).toBe(world.tick);
+    expect(world.artifacts.some((artifact) => artifact.id === oldest)).toBe(false);
   });
 
   it("keeps an untouched artifact working for several macroturns before it wears out", () => {
