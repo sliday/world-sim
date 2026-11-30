@@ -295,7 +295,11 @@ function eventMarkup(event: WorldEvent, newest: boolean, nowTick: number): strin
   return `<div class="event ${newest ? "newest" : ""}"><i class="hn ${icon[event.kind]}"></i><p>${escapeHtml(event.text)}<span>T${event.tick.toLocaleString()} · ${freshnessMarkup(nowTick, event.tick)}</span></p></div>`;
 }
 
-function diaryMarkup(entry: WorldDiaryEntry | undefined): string {
+function diaryMarkup(
+  entry: WorldDiaryEntry | undefined,
+  nowTick: number,
+  epochs: PublicWorldSnapshot["tickEpochs"],
+): string {
   if (!entry) return "";
   const lines = entry.lines
     .slice(0, 5)
@@ -303,7 +307,7 @@ function diaryMarkup(entry: WorldDiaryEntry | undefined): string {
     .join("");
   if (!lines) return "";
   return `<article class="diary-entry">
-    <div><span><i class="hn hn-book"></i> WORLD DIARY</span><b>T${entry.startTick.toLocaleString()}–T${entry.endTick.toLocaleString()}</b></div>
+    <div><span><i class="hn hn-book"></i> WORLD DIARY</span><b>T${entry.startTick.toLocaleString()}–T${entry.endTick.toLocaleString()} · ${formatTickAge(nowTick, entry.endTick, epochs).label}</b></div>
     <ul>${lines}</ul>
   </article>`;
 }
@@ -789,7 +793,7 @@ function renderChrome(snapshot: PublicWorldSnapshot): void {
   metric("metric-contact", `${Math.round(snapshot.metrics.artifactContactRate * 100)}%`);
   metric("metric-entropy", snapshot.metrics.spatialEntropy.toFixed(2));
   metric("tick-label", `TICK ${snapshot.tick.toLocaleString()}`);
-  worldDiary.innerHTML = diaryMarkup(snapshot.diary?.[0]);
+  worldDiary.innerHTML = diaryMarkup(snapshot.diary?.[0], snapshot.tick, snapshot.tickEpochs);
   eventList.innerHTML =
     snapshot.events
       .slice(0, 5)
