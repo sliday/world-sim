@@ -51,9 +51,11 @@ export function decisionRequest(observation: Record<string, unknown>): DecisionR
   const lowReserve = Number(observation.energy) < 0.55 && inventory.water < 1.5;
   const emergencyWater = !commitment && lowReserve;
   // Gathering stops once every stock meets its target, so offering it then buys a no-op hold.
+  // The observation rounds inventory to 0.1 and energy to 0.01; a half-step margin keeps a real
+  // shortfall hidden by rounding from removing gather.
   const stocked = Object.entries(inventory).every(
     ([material, amount]) =>
-      amount >= stockTarget(material as MaterialKind, Number(observation.energy)),
+      amount >= stockTarget(material as MaterialKind, Number(observation.energy) - 0.005) + 0.05,
   );
   const goals: Record<string, string> = commitment
     ? {

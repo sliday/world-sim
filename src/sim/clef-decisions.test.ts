@@ -577,6 +577,12 @@ describe("decisionRequest gather option", () => {
     expect(goalsFor({ ...stocked, water: 3.1 }, 0.5)).toContain("gather");
   });
 
+  it("offers gather when rounding could hide a real shortfall", () => {
+    // 5.96 fungus shows as 6.0; 0.549 energy shows as 0.55 with a water target of 4.
+    expect(goalsFor({ ...stocked, fungus: 6 })).toContain("gather");
+    expect(goalsFor({ ...stocked, water: 3.2 }, 0.55)).toContain("gather");
+  });
+
   it("keeps the emergency refill menu gather-only", () => {
     expect(goalsFor({ ...stocked, water: 1 }, 0.4)).toEqual(["gather"]);
   });
