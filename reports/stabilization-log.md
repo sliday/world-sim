@@ -353,3 +353,34 @@ Full analysis: `reports/ranking-analysis-2026-11-30.md`. Live page matches `/api
 8. Retryable text errors hold world time (no visible freeze).
 9. Same-name skills on the Craft Tree (cosmetic).
    Closed: watch #17 (verified: 53 artifacts, 8 builders, 46 forks).
+
+## 2026-11-30 run 14 + #20 rollout (DeepSeek Flash text model, owner approved)
+
+**Promise tested:** with a paid text model, bots invent skills again, artifacts carry real descriptions, and the diary writes.
+
+**Rollout:** deployed `b3a805e7` ~11:29 UTC; the Durable Object switched at 11:34:32 (health `generationModel` = `~deepseek/deepseek-flash-latest`); the stale free-tier cooldown cleared on load. Rollback target `97941c1d`, unused.
+
+**Evidence (live samples every 3 min for 15 min):**
+
+- Text failures: 0; `generationBlockedUntil` cleared; `lastError` empty throughout.
+- Spend (all models, incl. Clef): $0.0181 in 15.1 min ≈ **$1.73/day**, against the $1.50 estimate.
+- Skills 24 → 33: 9 new skills with distinct recipes and programs, the first in ~6 days (e.g. Grit-Seam Tidal Catch, A063; Tidal Spore Seep Gauge, A081).
+- 6 new artifacts, all with complete specifications (e.g. Chitin-Ribbed Dew Comb: "Catch condensation on ribbed surfaces and channel droplets into a basin").
+- World Diary entry 9 written by deepseek/deepseek-v4.1-flash-1017, covering T1,857,045–3,481,245: the first since 11-10. Its success also cleared the `world_diary_events` backlog (ticket closed).
+- Goals now include `inspect` (2) and `create` (1).
+
+**Small finding, not fixed:** A063, A038, and A050 each built two copies of one artifact. The build guard holds one unadopted copy per station id; several stations share a kind, so a bot can hold one per station. Low impact now; watch for spam.
+
+**Technical vs user improvement:** both. Technically, text calls succeed with 0 reasoning tokens. Visibly, the Craft Tree grows, artifacts carry real names and descriptions, and the diary is current.
+
+### Ranking
+
+1. Bots can't inspect what they can't see: 94/100 see no artifact (held on the local-perception rule).
+2. Ranking null model ignores who can receive each act type (methodology, held).
+3. Discovery events on a dice roll.
+4. Lifetime stat tiles.
+5. Same-artifact copies across stations of one kind (new, low).
+6. Committed crafters cannot refill water (1 bot).
+7. Retryable text errors hold world time (re-measure now that text runs all day).
+8. Same-name skills on the Craft Tree (cosmetic).
+   Closed: text-model daily block (#20); unbounded diary event table (cleared by the first diary success).
