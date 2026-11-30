@@ -326,3 +326,30 @@ The owner's instruction removes the owner-call gate on held fixes; verified fixe
 ## 2026-11-30 ranking review (owner request)
 
 Full analysis: `reports/ranking-analysis-2026-11-30.md`. Live page matches `/api/hierarchy` (788 links, Gini 0.80, top 10% 63%, transitivity 0.91, King A011). New ticket: the "beyond chance" null model shuffles links across all bots, but 95% of links are `learn` and can only target skill authors; a per-act-type null would test concentration fairly (methodology change, held).
+
+## 2026-11-30 run 13 (investigation only, nothing shipped)
+
+**Promise tested:** with artifacts lasting hours (#17, live over an hour), bots inspect, use, and adopt each other's artifacts.
+
+**Evidence (live T3,477,525):** 53 artifacts, 40 working, 8 builders, 46 forks; but 0 uses, 0 adopters, 0 service inspections. Goals: gather 63, explore 25, craft 7, build 5, inspect 0, maintain 0. No bot runs `inspect-local`, `repair-local`, or `seek-artifact`. `lastError` empty; max script age 2,369.
+
+**Cause:** `decisionObservation` lists artifacts within 6 tiles only (`distanceSquared <= 36`). Artifacts exist only at the 6 stations, and only 6 of 100 bots (3 builders, 2 gatherers, 1 explorer) can see one. For the other 94, Clef sees an empty `visibleArtifacts`, so `inspect` and `maintain` look pointless, even though the `study` program (`inspect-local → seek-artifact → roam`) would walk to the nearest artifact at any distance. Forks happen because builders stand at stations next to other bots' artifacts.
+
+**Conflict recorded, patch held:** the fix would widen perception (e.g., add the nearest artifact's distance to the observation), but README states the design rule that agents "receive local observations" (`README.md:9`) and that artifacts are "physically encountered" (line 29). Widening perception would change the core stigmergy premise, so it is an owner design call even under auto-deploy.
+
+**Falsifying case for a future fix:** with the change, a bot 20 tiles from every artifact must see at least one artifact reference, and over one hour at least one non-builder must record an `inspect` use; bots within 6 tiles must see exactly what they see today.
+
+**Unchained verifications:** none; live snapshot, code, and README only.
+
+### Ranking
+
+1. Text-model daily block (owner: credits or model; capture at next reset).
+2. Bots can't inspect what they can't see: 94/100 see no artifact (new; held on the local-perception rule).
+3. Ranking null model ignores who can receive each act type (methodology, held).
+4. Unbounded `world_diary_events` growth (cleared by any diary success).
+5. Discovery events on a dice roll.
+6. Lifetime stat tiles.
+7. Committed crafters cannot refill water (1 bot).
+8. Retryable text errors hold world time (no visible freeze).
+9. Same-name skills on the Craft Tree (cosmetic).
+   Closed: watch #17 (verified: 53 artifacts, 8 builders, 46 forks).

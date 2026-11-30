@@ -105,7 +105,7 @@ interface Env {
   HARNESS_ROUND_INTERVAL_TICKS?: string;
 }
 
-const OPENROUTER_FREE_MODEL = "openrouter/free";
+const TEXT_GENERATION_MODEL = "~deepseek/deepseek-flash-latest";
 const HARNESS_ROUND_ROWS = 200;
 
 interface OpenRouterResponse {
@@ -778,6 +778,11 @@ export class WorldRoom extends DurableObject<Env> {
       this.world.tick,
       positiveInteger(this.env.ALARM_INTERVAL_MS, 1_000, 60_000),
     );
+    // A cooldown belongs to the text model that triggered it; a new model starts unblocked.
+    if (this.world.llm.generationModel !== TEXT_GENERATION_MODEL) {
+      delete this.world.llm.generationBlockedUntil;
+      this.world.llm.generationModel = TEXT_GENERATION_MODEL;
+    }
     this.seedAgentMemories(this.world);
     this.ensureDiaryState(this.world);
     return this.world;
@@ -820,7 +825,7 @@ export class WorldRoom extends DurableObject<Env> {
       artifacts: world.artifacts.length,
       llm: openRouterEnabled(this.env) ? "openrouter-assisted" : "deterministic",
       model: CLEF_MODEL,
-      generationModel: OPENROUTER_FREE_MODEL,
+      generationModel: TEXT_GENERATION_MODEL,
       fallbackModel: null,
       modelRoute: [CLEF_MODEL],
       lastModel: world.llm.lastModel,
@@ -1624,7 +1629,9 @@ export class WorldRoom extends DurableObject<Env> {
           "X-OpenRouter-Title": "Stigmergy World Diary",
         },
         body: JSON.stringify({
-          model: OPENROUTER_FREE_MODEL,
+          model: TEXT_GENERATION_MODEL,
+          // Reasoning tokens bill as output; these short JSON replies do not need them.
+          reasoning: { effort: "none" },
           session_id: "stigmergy-world-diary",
           messages: [
             {
@@ -1740,7 +1747,9 @@ export class WorldRoom extends DurableObject<Env> {
           "X-OpenRouter-Title": "Stigmergy World",
         },
         body: JSON.stringify({
-          model: OPENROUTER_FREE_MODEL,
+          model: TEXT_GENERATION_MODEL,
+          // Reasoning tokens bill as output; these short JSON replies do not need them.
+          reasoning: { effort: "none" },
           session_id: `stigmergy-${agentId}`,
           messages: [
             {

@@ -39,7 +39,7 @@ This is a live implementation track toward the paper's core mechanics, not a rep
 - **Live updates:** hibernatable WebSockets; alarm-driven deterministic ticks every second (`ALARM_INTERVAL_MS`)
 - **Agent policy:** NullClaw-derived Zig policy core compiled to WebAssembly
 - **Agent decisions:** `cloudflare/clef-flash` through the OpenRouter Decisions API, with the existing `OPENROUTER_API_KEY`.
-- **Text generation:** `openrouter/free` for artifact specifications, creative proposals, and the world diary.
+- **Text generation:** `~deepseek/deepseek-flash-latest` (paid, reasoning off) for artifact specifications, creative proposals, and the world diary. When text is unavailable, the Clef choice still commits without it.
 - **Static hosting:** Cloudflare Workers Static Assets
 
 The full native NullClaw daemon does not run inside a Cloudflare Worker. This project uses NullClaw's official edge pattern: networking, secrets, validation, and consequences stay in the Worker host; a tiny Zig/WASM core selects the context policy used for occasional model decisions.
