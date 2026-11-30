@@ -429,3 +429,16 @@ Full analysis: `reports/ranking-analysis-2026-11-30.md`. Live page matches `/api
 **Change:** retire a dead artifact first, then the oldest artifact with no uses and no adopters, then the oldest. Cap 140 and the 0.08 threshold unchanged.
 
 **Falsifying case (new test):** a full world whose oldest artifact is used and one newer artifact unused; the next build removes the unused one and keeps the used one. Fails on the old code, passes now.
+
+**Review fix:** Codex and Bugbot both flagged that the new artifact (appended before the search, always unused) was itself retired in a full world of used artifacts. The search now skips the just-built entry; the test covers that case and fails on the first commit.
+
+**Live verification (#26, `d66d9026`):** over 15 min / 771 ticks after the switch, 8 capacity removals, **0 of them used or adopted** (before: 83 of 164 in 20,000 ticks). Standing: 140 = 20 used or adopted + 120 unused. Ticks 0.86/s, no errors; no rollback.
+
+### Ranking
+
+1. Slow clock ~0.86/s (design: stop awaiting text inside the tick).
+2. Spend vs $1.50 estimate (24-h total due ~11:34 UTC Dec 1).
+3. Fork volume: A001 and A051 each forked 20× in ~3,400 ticks; forks bypass the build guard by design and fill the cap with unused work.
+4. Local-perception inspect gap (held); null model (held).
+5. Minor: discovery dice roll, lifetime stat tiles, crafter water, same-name skills.
+   Closed: used artifacts lost at capacity (#26, verified).
