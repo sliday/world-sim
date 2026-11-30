@@ -226,3 +226,42 @@ Ticket 1 (#13 create path) is not observable yet: text generation stays on coold
 5. Retryable text errors hold world time (measured: no visible freeze).
 6. Same-name skills on the Craft Tree (cosmetic).
    Closed: gather no-op loop (#14).
+
+## 2026-11-30 06:33 UTC, run 9 (observation only, nothing shipped)
+
+**Promise tested:** after #14 the world keeps building and holds a steady artifact population.
+
+**Evidence (live T3,463,560, one hour after #14 took effect):** goals gather 79, explore 12, craft 8, build 1; max script age 2,394; `lastError` empty; 1,089 calls today. Builds 8,979 → 8,983 in the hour, all by A014, all spec-less generic names (text blocked); artifacts 4 (health 0, 0, 0.06, 0.85), 0 adopted, 0 used. 31 gather bots report `gather-local precondition failed` while `seek-resource` moves them toward their short material; that is travel, not the old no-op.
+
+**Expected vs reality:** #14 holds technically (no errors, decisions diverse) but the artifact population stays near zero: a trickle of builds against a ~24-minute working life.
+
+**Ticket 1 intent check:** README promises artifacts "remain in the world while agents use them" and erode after 21,600 untouched ticks once dead (`README.md:29, 82`). That holds. No document states how long an artifact should keep working; the decay rate stays an owner design call. Patch held.
+
+**Release state:** #14 observed for one hour with no regression; nothing stacked on it.
+
+**Unchained verifications:** none; live snapshot and docs only.
+
+### Ranking (unchanged)
+
+1. Artifact working life ~24 min (held; no stated intent).
+2. Text-model daily block within ~33 min of reset (capture at next reset).
+3. Discovery events on a dice roll (held).
+4. Lifetime stat tiles (held).
+5. Retryable text errors hold world time.
+6. Same-name skills on the Craft Tree (cosmetic).
+
+## 2026-11-30 07:33 UTC, run 10 (shipped diary age label)
+
+**Promise tested:** the World Diary panel describes what is happening now.
+
+**Evidence:** `/api/world-diary` holds 8 entries; the newest (id 8) was written 2026-11-10 and covers T1,323,045–T1,857,045, while the world is at T3,467,044 (~18 days of ticks later). `nextWorldDiaryTick` keeps moving because every attempt defers with "Text generation provider is on cooldown". The panel (`diaryMarkup`, `src/main.ts`) showed only the tick range, so a viewer had no cue that the summary is weeks old.
+
+**Change:** the header now appends the existing `formatTickAge` label of `entry.endTick` (e.g. "T1,323,045–T1,857,045 · 18d old"), the same age labels the Craft Tree already uses. `.diary-entry > div` gets `flex-wrap: wrap` so a longer label wraps instead of overflowing. No new constants.
+
+**Controlled reproduction before editing:** headless system Chrome on the live site, proposed text injected into the live header. Desktop (1512 px): row 332 px, label 96 + header 223 + gap 10 = 329 px, no overflow (3 px spare, so the wrap guard matters for 3-digit day counts). Mobile (400 px): the diary panel is not shown, so no layout risk.
+
+**Falsifying case:** after deploy the live header must carry an age label and the row must have `scrollWidth <= clientWidth`.
+
+**Root cause not fixed (held):** the diary never gets a slot because the text model blocks ~33 min after each UTC reset. It belongs with ticket 2 (text-model block).
+
+**Technical vs user improvement:** the panel now shows its age, so the screen matches reality; the diary content itself is still stale.
