@@ -48,10 +48,12 @@ import {
   WORLD_DIARY_INTERVAL_TICKS,
 } from "./world-diary";
 import type {
+  ActionPrimitive,
   AgentActionDefinition,
   AgentDirective,
   Artifact,
   ControllerAction,
+  MaterialKind,
   WorldState,
 } from "./types";
 
@@ -777,6 +779,49 @@ describe("deterministic consequence layer", () => {
     advanceWorld(world, 1);
     expect({ x: agent.x, y: agent.y }).not.toEqual({ x: current.x, y: current.y });
     expect(agent.script.lastResult).toBe("seeking water");
+  });
+
+  it("runs the built-in program when a chosen skill cannot do the goal's step", () => {
+    const world = createInitialWorld(260826081, 0);
+    const agent = world.agents[0]!;
+    const skill = (id: string, program: string[]) => ({
+      id,
+      name: `Skill ${id}`,
+      icon: "✧",
+      algorithm: "Run one bounded learned behavior on local evidence.",
+      program: program as ActionPrimitive[],
+      authorId: "A099",
+      createdTick: 0,
+      uses: 0,
+      recipe: ["fungus", "mineral"] as [MaterialKind, MaterialKind],
+    });
+    world.actionLibrary.push(
+      skill("a-nobuild", ["scan-local", "gather-local", "seek-resource"]),
+      skill("a-builds", ["gather-local", "seek-station", "build-local"]),
+    );
+    agent.knownActionIds.push("a-nobuild", "a-builds");
+    const build = (actionId: string) =>
+      applyDirective(
+        world,
+        agent.id,
+        {
+          goal: "build",
+          targetMaterial: "fungus",
+          controllerAction: "collect-water",
+          note: "build: fungus; follow local evidence",
+          source: "openrouter",
+          actionId,
+        },
+        false,
+        agent.nextDecisionTick,
+      );
+
+    expect(build("a-nobuild")).toBe(true);
+    expect(agent.script.actionId).toBe("fabricate");
+    expect(agent.script.program).toContain("build-local");
+
+    expect(build("a-builds")).toBe(true);
+    expect(agent.script.actionId).toBe("a-builds");
   });
 
   it("does not fork again while its own fork at that station stands unadopted", () => {

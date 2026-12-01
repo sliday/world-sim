@@ -27,6 +27,7 @@ import {
   AGENT_COUNT,
   WORLD_HEIGHT,
   WORLD_WIDTH,
+  type ActionPrimitive,
   type Agent,
   type AgentDirective,
   type AgentGoal,
@@ -1496,6 +1497,12 @@ export function advanceAgentFreeWorld(state: WorldState, steps = 1): WorldState 
   return state;
 }
 
+const goalPrimitive: Partial<Record<AgentGoal, ActionPrimitive>> = {
+  build: "build-local",
+  inspect: "inspect-local",
+  maintain: "repair-local",
+};
+
 export function applyDirective(
   state: WorldState,
   agentId: string,
@@ -1598,6 +1605,12 @@ export function applyDirective(
     actionId = "survey";
   }
   if (!agent.knownActionIds.includes(actionId ?? "")) actionId = actionIdForGoal(committedGoal);
+  // A learned skill may replace the built-in program only if it can still do the goal's one
+  // required step; otherwise a build, inspect, or maintain goal runs a program that never does it.
+  const requiredStep = goalPrimitive[committedGoal];
+  const chosenProgram = state.actionLibrary.find((action) => action.id === actionId)?.program;
+  if (requiredStep && chosenProgram && !chosenProgram.includes(requiredStep))
+    actionId = actionIdForGoal(committedGoal);
   const icon = assignableActionIcons.includes(
     directive.icon as (typeof assignableActionIcons)[number],
   )
