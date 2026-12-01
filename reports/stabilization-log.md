@@ -642,3 +642,38 @@ Full analysis: `reports/ranking-analysis-2026-11-30.md`. Live page matches `/api
 2. Artifacts at dry stations rarely serve; one function dominates (design, new).
 3. Validation drops some DeepSeek replies (diagnostic live, none seen).
 4. Slow clock ~0.84/s (design). 5. Held minor tickets.
+
+## 2026-12-01 09:33 UTC, run 36 (About copy vs measured behavior; nothing shipped)
+
+**Promise tested:** the About page's claims match what the live world does.
+
+**Mismatches found (copy in `src/main.ts`, About section):**
+
+1. "Every second, each executes a bounded local decision": nominal (`ALARM_INTERVAL_MS` 1000), but measured 0.84–0.88 ticks/s all day, so about one action per 1.15–1.2 s. Minor.
+2. "03 THEY COPY: Most knowledge travels physically: an agent finds a working artifact, inspects it, then forks its controller": measured otherwise. 95% of deference acts are `learn` (crafting a skill from the shared library, which every bot sees as `craftableActions`), 4% forks (ranking analysis, 2026-11-30); 6 of 100 bots can see any artifact and inspections were 0 (run 13); forks come from builders standing at stations.
+
+**Decision:** research framing and product copy are the owner's call; conflict recorded, no patch.
+
+## 2026-12-01 10:33 UTC, run 37 (health check, nothing shipped)
+
+**Evidence:** 58 samples / 305 s: `lastError` none in all; 0.836 ticks/s; one 5-s window without progress, at ~10:38, when the hourly diary call ran inside the alarm. Artifacts 79, 34 used or adopted (adoption tile 43%); lineage GEN 8; skills 64 (extinct 394). Diary: 28 entries, one per 3,600 ticks; newest T3,546,045–3,549,645 at 10:38 by deepseek-v4.1-flash-1017. (The snapshot's `diary` holds at most 12 entries via `readWorldDiary(12)`, so its count stops at 12.)
+
+**Read:** healthy; no patch.
+
+## 2026-12-01 11:33 UTC, run 38 (24-h spend check)
+
+**Promise tested:** DeepSeek text costs about $1.50/day (estimate given before the owner approved #20; ceiling $8.10).
+
+**Evidence (23.99 h since the 11:34:32 UTC switch):** total cost $2.512 → **$2.51/day** for all models (~$75/month); Clef-only baseline before the switch $0.95/day → **DeepSeek share ~$1.56/day (+4% over estimate)**. Calls 13,441/day against the 21,600 cap. Ticks 71,345 = 0.826/s.
+
+**Read:** on estimate; the early $2.63–2.76/day readings came from the busy first hours. Ticket closed.
+
+### Ranking (all remaining items wait on owner design calls or rare events)
+
+1. Post-craft stall and reboot (held on the one-early-wake rule; options in run 32).
+2. Artifacts at dry stations rarely serve; one function dominates (design; run 35).
+3. About copy vs measured behavior (owner's wording; run 36).
+4. Bots can't see artifacts beyond 6 tiles (held on the local-perception rule; run 13).
+5. Ranking null model (methodology); slow clock ~0.83/s (design).
+6. Validation drops some DeepSeek replies (diagnostic live, none seen).
+   Closed: 24-h spend check.
