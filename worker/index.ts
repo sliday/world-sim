@@ -1818,19 +1818,29 @@ export class WorldRoom extends DurableObject<Env> {
         parsed.artifactSpecification == null
           ? undefined
           : (parsed.artifactSpecification as ArtifactSpecification);
-      if (
-        !isGoal(parsed.goal) ||
-        !isMaterial(parsed.targetMaterial) ||
-        !isAction(parsed.controllerAction) ||
-        typeof parsed.actionId !== "string" ||
-        typeof parsed.craftActionId !== "string" ||
-        typeof parsed.speech !== "string" ||
-        !assignableActionIcons.includes(parsed.icon as (typeof assignableActionIcons)[number]) ||
-        (artifactSpecification !== undefined &&
-          !isArtifactSpecificationShape(artifactSpecification)) ||
-        (creativeSession !== undefined && !isCreativeSessionShape(creativeSession))
-      ) {
-        throw new ModelDecisionError("OpenRouter directive failed local schema validation", false);
+      // The error names each failed check so live failures can be traced to a field.
+      const failedFields = Object.entries({
+        goal: !isGoal(parsed.goal),
+        targetMaterial: !isMaterial(parsed.targetMaterial),
+        controllerAction: !isAction(parsed.controllerAction),
+        actionId: typeof parsed.actionId !== "string",
+        craftActionId: typeof parsed.craftActionId !== "string",
+        speech: typeof parsed.speech !== "string",
+        icon: !assignableActionIcons.includes(
+          parsed.icon as (typeof assignableActionIcons)[number],
+        ),
+        artifactSpecification:
+          artifactSpecification !== undefined &&
+          !isArtifactSpecificationShape(artifactSpecification),
+        creativeSession: creativeSession !== undefined && !isCreativeSessionShape(creativeSession),
+      })
+        .filter(([, failed]) => failed)
+        .map(([field]) => field);
+      if (failedFields.length) {
+        throw new ModelDecisionError(
+          `OpenRouter directive failed local schema validation: ${failedFields.join(", ")}`,
+          false,
+        );
       }
       world.llm.totalCost += data.usage?.cost ?? 0;
       return {
@@ -1840,7 +1850,7 @@ export class WorldRoom extends DurableObject<Env> {
           artifactSpecification:
             decision.directive.goal === "build" ? artifactSpecification : undefined,
           creativeSession: decision.directive.goal === "create" ? creativeSession : undefined,
-          speech: parsed.speech.slice(0, 80),
+          speech: (parsed.speech as string).slice(0, 80),
         },
         model: decision.model,
         cost: decision.cost + (data.usage?.cost ?? 0),

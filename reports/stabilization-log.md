@@ -550,3 +550,9 @@ Full analysis: `reports/ranking-analysis-2026-11-30.md`. Live page matches `/api
 2. Slow clock ~0.85/s (design).
 3. Full 24-h spend due ~11:34 UTC.
 4. Local-perception inspect gap (held); null model (held); minor tickets.
+
+## 2026-12-01 01:33 UTC, run 28 (shipped: name failing schema fields, diagnostic only)
+
+**Change:** `requestDirective` turns the single `||` validation chain into a named map of the same nine checks and throws `…failed local schema validation: <fields>`. Accept/reject logic is unchanged; `parsed.speech` keeps its string guarantee through an assertion at its one use.
+
+**Falsifying case:** accepted replies must not change (same checks); live `lastError` must name fields when a reply fails. Suite 352 pass, tsc, vp check, build.
