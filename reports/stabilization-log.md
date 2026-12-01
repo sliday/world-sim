@@ -677,3 +677,13 @@ Full analysis: `reports/ranking-analysis-2026-11-30.md`. Live page matches `/api
 5. Ranking null model (methodology); slow clock ~0.83/s (design).
 6. Validation drops some DeepSeek replies (diagnostic live, none seen).
    Closed: 24-h spend check.
+
+## 2026-12-01 12:33 UTC, run 39 (health check)
+
+Healthy: `lastError` none, diary fine, 7,693 calls today. **Watch:** artifacts 100 (07:33) → 79 (10:33) → 66 (12:33), ~10/h. Expected to level off once builds (≤1 unadopted per bot per station, #28) match wear-out (~4 h, #17); next run checks whether the decline slows. If it keeps falling toward the 0-artifact state seen before #14, revisit #28's strictness.
+
+## 2026-12-01 13:33 UTC, run 40 (watch closed)
+
+**Promise tested:** the artifact population holds steady (no slide toward the pre-#14 zero).
+
+**Evidence (T3,558,229, last ~3,000 ticks):** artifacts 66 → 73; 9 builds, 2 removals (both wear-out). Goals: gather 51, explore 18, craft 13, inspect 9 (up from 0–3 in earlier runs), build 9; only 1 build-goal bot blocked by the guard; 16 bots hold an unadopted standing artifact; 36 standing artifacts used or adopted. The earlier fall (100 → 66) was the fork-spam artifacts wearing out together. **Watch closed**; #28's guard is not too strict.
