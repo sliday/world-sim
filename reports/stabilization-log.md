@@ -506,3 +506,47 @@ Full analysis: `reports/ranking-analysis-2026-11-30.md`. Live page matches `/api
 **Other:** extinct skills 191 → 277 since the library filled (~12 evictions/h); the 128-fossil archive now rolls over, so the oldest skills' learn links leave the ranking as documented.
 
 **Read:** spend is within the stated range; no patch. Full 24-h figure due ~11:34 UTC Dec 1.
+
+## 2026-11-30 22:33 UTC, run 25 (observation only)
+
+**Promise tested:** building resumes under the fork guard (#28 side effect; check due ~23:00 UTC).
+
+**Evidence (T3,513,072):** 25 builds since the switch, 9 in the last 3,600 ticks, from 6 bots, at most 3 per bot (one per station); 140 standing, 22 used or adopted. 5 bot+station pairs hold more than one standing unadopted artifact, counting pre-guard leftovers. **Closed:** building resumed; the guard is not too strict.
+
+**New occurrence:** `lastError` = "1/1 decisions failed · A024: OpenRouter returned invalid response JSON". That message is the retryable path (non-JSON response body), so `maybeAskModel` returns false and the tick waits for a retry. One occurrence; next run counts how often it appears before deciding whether ticket "retryable text errors hold world time" needs a fix.
+
+### Ranking
+
+1. Retryable text errors hold world time (first live occurrence on DeepSeek; measure frequency).
+2. Slow clock ~0.85/s (design).
+3. Full 24-h spend due ~11:34 UTC Dec 1 (so far $2.76/day total, DeepSeek ~$1.81).
+4. Local-perception inspect gap (held); null model (held); minor tickets.
+
+## 2026-11-30 23:33 UTC, run 26 (investigation only)
+
+**Promise tested:** a retryable text error does not hold world time noticeably.
+
+**Evidence (58 health samples, 5 s apart, 304 s):** 260 ticks = 0.854/s (normal); no 5-s sample without tick progress; "invalid response JSON" did not recur. **Ticket "retryable text errors hold world time": no measurable impact; moved to the bottom.**
+
+**New finding:** 3 of 58 samples showed "OpenRouter directive failed local schema validation" (A024, A085, A047). That is the non-retryable path: since #13 the Clef choice commits, but the paid text (spec, creative session, note, speech) from that call is lost.
+
+**Suspect (unproven):** `requestDirective` builds the result from `...decision.directive` (Clef's choices) plus only `note`, `speech`, `artifactSpecification`, and `creativeSession` from the model, yet it rejects the whole reply if any unused field fails: `goal`, `targetMaterial`, `controllerAction`, `actionId`/`craftActionId` types, or an `icon` outside `assignableActionIcons`.
+
+**Next run (controlled reproduction):** send DeepSeek the exact request for a live agent observation with `agentDirectiveResponseFormat`, run the local validator on the replies, and record which field fails. Patch only if the failing fields are ones the worker discards; otherwise record the conflict.
+
+## 2026-12-01 00:33 UTC, run 27 (controlled reproduction, nothing shipped)
+
+**Promise tested:** a valid DeepSeek reply is not discarded by local validation.
+
+**Controlled reproduction:** 20 real requests to `~deepseek/deepseek-flash-latest` with the worker's exact system prompts, strict `agent_directive` schema, `require_parameters`, reasoning off, and observations built from 20 random live bots (10 `build`, 10 `create` decisions). Python copies of the worker's checks (`isGoal`, `isMaterial`, `isAction`, string types, icon allow-list, `isArtifactSpecificationShape`, `isCreativeSessionShape`) ran on each reply.
+
+**Result:** 20/20 passed. The live failures (3 of 58 health samples in run 26) did not reproduce. At 20 clean samples, the true failure rate is probably below ~15%; the cause may be provider routing behind the alias (not all providers enforce strict schemas equally) or a state not replayed (e.g. a pending `craftingTarget`).
+
+**Decision:** patch held; evidence too weak to relax validation. The worker error does not name the failing field, so the next step, if failures persist, is to include the failing field name in that one error string (diagnostic only) and re-measure.
+
+### Ranking
+
+1. Validation drops some DeepSeek replies (cause unknown; needs the field name).
+2. Slow clock ~0.85/s (design).
+3. Full 24-h spend due ~11:34 UTC.
+4. Local-perception inspect gap (held); null model (held); minor tickets.
