@@ -687,3 +687,13 @@ Healthy: `lastError` none, diary fine, 7,693 calls today. **Watch:** artifacts 1
 **Promise tested:** the artifact population holds steady (no slide toward the pre-#14 zero).
 
 **Evidence (T3,558,229, last ~3,000 ticks):** artifacts 66 → 73; 9 builds, 2 removals (both wear-out). Goals: gather 51, explore 18, craft 13, inspect 9 (up from 0–3 in earlier runs), build 9; only 1 build-goal bot blocked by the guard; 16 bots hold an unadopted standing artifact; 36 standing artifacts used or adopted. The earlier fall (100 → 66) was the fork-spam artifacts wearing out together. **Watch closed**; #28's guard is not too strict.
+
+## 2026-12-02 run 50 (shipped: a goal's program must contain the goal's step)
+
+**Promise tested:** a bot whose goal is `build` builds (builds had slowed to 2–3 per hour).
+
+**Evidence (T3,586,290):** 65 artifacts, only 13 working; 3 builds in the last ~3,000 ticks although 14 bots hold goal `build` and none is blocked by the guard. **None of the 14 build-goal programs contains `build-local`**: they run learned skills such as `scan-local, gather-local, gather-local, seek-resource`. Clef answers `actionId` "independently of other answers" (`clef-decisions.ts`), so it pairs goal `build` with a skill that cannot build; harness skill triggers can do the same.
+
+**Change:** `applyDirective` (the path Clef and harness triggers share) falls back to the built-in program (`actionIdForGoal`) when the goal needs a step the chosen skill lacks: build→`build-local`, inspect→`inspect-local`, maintain→`repair-local`. Skills that contain the step are kept. Built-ins `fabricate`, `study`, `steward` each contain theirs.
+
+**Falsifying case (new test):** goal `build` with a known skill lacking `build-local` commits `fabricate`; with a known skill containing `build-local`, the skill stays. Fails on the old code, passes now. Suite 353 pass; harness probe/diagnose tests unaffected. Call budget unchanged.
