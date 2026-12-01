@@ -574,3 +574,48 @@ Full analysis: `reports/ranking-analysis-2026-11-30.md`. Live page matches `/api
 **Check (headless system Chrome on the live site, Craft Tree opened from the header):** the page reports 57 skills "discovered" across pairings; the library holds 64 = 57 recipe skills + 7 built-ins. Material heads sum to 4 + 29 + 29 + 29 + 23 = 114 = 57 × 2 (each skill has two ingredients). Skill cards 58 = 57 + the detail panel's own label. **Promise holds**; screen matches data.
 
 **Observation:** water appears in only 4 living skills, against ~29 for each other material, so new skills now lean away from water. A world trend, not a display bug.
+
+## 2026-12-01 04:33 UTC, run 31 (investigation only, two new findings)
+
+**Promise tested:** a bot committed to a craft does not run dry and reboot (ticket "committed crafters cannot refill water").
+
+**Evidence (5 snapshots 60 s apart, T3,531,001–3,531,216):** no bot held a `craftingTarget` at sample time, but the feed showed 3 reboots in ~4 min (Ishan Serrano-123 twice in 210 ticks). Six bots sit at **0 water** with goal `craft`/`create`, no `craftingTarget`, and the program `craft-local|mix-local → seek-crafting-material → gather-local`: with no target, every primitive fails, energy drains 0.002/tick, and the bot reboots (A026 at 0.07 energy, next decision in 361 ticks). The wake that would rescue them (`wakeHoldingAgent`) fires at most once per macroturn, and the bot held `craft` for 2–4 macroturns.
+
+**Finding A (reboot loop after a craft ends):** when a craft completes or is released, the bot keeps a program whose every step needs a target. Candidate fix: when `craftingTarget` clears, reset the script to a gather/explore activity, or let a reboot wake bypass the once-per-macroturn cap. Needs a test that replays "craft completes with water 0" and shows no repeated reboot.
+
+**Finding B (unbounded hoards):** 5 bots hold 4,482–7,658 units of one material (A022 chitin 7,658; A026 mineral 7,603; A030/A058/A061 fungus 4,482–4,970) against stock targets of 3–6. `gather()` skips the stock limit while `materialPurposes[material]` is set (`engine.ts:794`); all three paths that clear `craftingTarget` also clear reservations, so the hoards grew while a craft stayed pending and never completed. Hypothesis: a running program without `craft-local`/`mix-local` during a commitment (e.g. a harness skill trigger). Reservations are empty now, so hoards are static. Needs a reproduction before any patch.
+
+**Decision:** nothing shipped; next runs take A, then B, each with a failing test first.
+
+### Ranking
+
+1. Finding A: post-craft reboot loop (live: 6 dry bots, ~3 reboots per 4 min).
+2. Finding B: unbounded material hoards (5 bots, static now).
+3. Validation drops some DeepSeek replies (diagnostic live, none seen).
+4. Slow clock ~0.84/s (design). 5. Held: inspect gap, null model, minor tickets.
+
+## 2026-12-01 05:33 UTC, run 32 (finding A traced; patch held on an owner rule)
+
+**Promise tested:** a bot whose craft ends does not stall and reboot.
+
+**Trace (A026 memory log):** T3,533,605 `create` → session began; T3,533,615 creative crafted; the completion wake fired and the bot chose `craft` (hold 4) at once. The new recipe spends water; when that craft also completes, its completion wake is denied (the bot already woke this macroturn), so it sits on a target-less craft program with 0 water until the next allowed wake (≤ 600 ticks; `lastWakeTick` showed one 122 ticks out). Live: 8 bots in this state; most recover (A084 back to gathering water). Reboots ~3 per 4 min.
+
+**Conflict recorded, patch held:** exempting completion wakes from the cap would end the stall, but README states "An agent gets at most one early wake per macroturn" (`README.md:70`), set by the owner in `7087a4e` to bound model calls. Estimated cost of an exemption: ≤ one extra decision per completed craft (~60/h, ~+$0.3/day), but it changes an owner-set budget rule. Alternative that keeps the rule: keep emergency water ahead of starting a water-spending recipe. Needs an owner call or a design that leaves the cap intact.
+
+**Falsifying case for any future fix:** a bot with water 1.0 that crafts a fungus+water recipe and completes it must not reboot within the next 600 ticks.
+
+## 2026-12-01 06:33 UTC, run 33 (finding B closed as historic)
+
+**Promise tested:** bots do not accumulate materials without limit.
+
+**Evidence:** the 5 hoards existed at session start (T3,435,685): A022 chitin 7,673; A026 mineral 7,626; A030 fungus 4,567; A058 fungus 4,682; A061 fungus 4,996. Since then they only shrank as crafts and builds spent them (e.g. A058 4,682 → 4,558 → 4,554 at T3,537,237). No new bot holds more than 20 of any material; none of the five holds a reservation or crafting target.
+
+**Read:** the hoards came from an earlier period, most likely the 12-day freeze when frozen scripts ran `gather-local` against a standing reservation for over a million ticks; the mechanism (reservation bypasses the stock limit in `gather()`) is not active now. Trimming them would be a data migration, which this loop excludes; they drain slowly through normal use.
+
+### Ranking
+
+1. Post-craft stall and reboot (held on the owner's one-early-wake rule; options logged in run 32).
+2. Validation drops some DeepSeek replies (diagnostic live, none seen).
+3. Slow clock ~0.84/s (design).
+4. Held: inspect gap, null model, discovery dice roll, lifetime tiles, same-name skills.
+   Closed: unbounded hoards (historic, static).
