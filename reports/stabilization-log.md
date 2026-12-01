@@ -556,3 +556,21 @@ Full analysis: `reports/ranking-analysis-2026-11-30.md`. Live page matches `/api
 **Change:** `requestDirective` turns the single `||` validation chain into a named map of the same nine checks and throws `…failed local schema validation: <fields>`. Accept/reject logic is unchanged; `parsed.speech` keeps its string guarantee through an assertion at its one use.
 
 **Falsifying case:** accepted replies must not change (same checks); live `lastError` must name fields when a reply fails. Suite 352 pass, tsc, vp check, build.
+
+**Live result (#32, `f85a1f7b`):** 15 min / ~180 health samples after the switch showed **no** schema-validation failure; `lastError` None at the end; 0.837 ticks/s, no rollback. Together with the 20/20 replay, failures are rarer than run 26's 3-of-58 suggested. The named-field message stays as a passive diagnostic; ticket drops to low priority until a named failure appears.
+
+## 2026-12-01 02:33 UTC, run 29 (observation only)
+
+**Promise tested:** the world runs cleanly overnight on DeepSeek text.
+
+**Evidence:** 58 health samples over 304 s: `lastError` none in all 58 (no named schema failure); 0.835 ticks/s, no stall. Since the DeepSeek switch (15.1 h): $1.67 → $2.65/day, steady. Artifacts 98 (below the 140 cap since the fork guard), 29 used or adopted (from 22). Skills: library full at 64; extinct 277 → 344 since 21:33 (~13/h churn). World Diary: 12 entries (from 9), writing hourly.
+
+**Read:** healthy; no patch.
+
+## 2026-12-01 03:33 UTC, run 30 (UI check, nothing shipped)
+
+**Promise tested:** the Craft Tree page shows every living skill.
+
+**Check (headless system Chrome on the live site, Craft Tree opened from the header):** the page reports 57 skills "discovered" across pairings; the library holds 64 = 57 recipe skills + 7 built-ins. Material heads sum to 4 + 29 + 29 + 29 + 23 = 114 = 57 × 2 (each skill has two ingredients). Skill cards 58 = 57 + the detail panel's own label. **Promise holds**; screen matches data.
+
+**Observation:** water appears in only 4 living skills, against ~29 for each other material, so new skills now lean away from water. A world trend, not a display bug.
