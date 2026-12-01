@@ -619,3 +619,26 @@ Full analysis: `reports/ranking-analysis-2026-11-30.md`. Live page matches `/api
 3. Slow clock ~0.84/s (design).
 4. Held: inspect gap, null model, discovery dice roll, lifetime tiles, same-name skills.
    Closed: unbounded hoards (historic, static).
+
+## 2026-12-01 07:33 UTC, run 34 (UI check, nothing shipped)
+
+**Promise tested:** the main page stat tiles show the world's real numbers.
+
+**Check (headless system Chrome on the live site, tiles read by element id, compared with `/api/snapshot` metrics fetched from the same page):** all ten tiles match: agents 100, artifacts 100, Now/Peak/AUC 83/85/82%, lineage GEN 9, adoption 34%, live portfolio 0%, mean path 797,761.3, regions 100.0, contact 3%, entropy 0.80. **Promise holds.**
+
+**Since session start (owner's first screenshot):** adoption 3% → 34%; lineage GEN 1 → GEN 9; artifacts 64 → 100; spatial entropy 0.72 → 0.80. Live portfolio 1% → 0%: almost every artifact collects water (dew wicks, dew combs), so the function portfolio is unbalanced. A world trend, not a display bug; logged for the owner.
+
+## 2026-12-01 08:33 UTC, run 35 (traced LIVE PORTFOLIO; nothing shipped)
+
+**Promise tested:** the LIVE PORTFOLIO tile reflects the real spread of artifact functions.
+
+**Trace:** `realizedPortfolioScore` takes, for each of the 5 controller actions, the best `serviceEma` among artifacts with health > 0.1, then `balancedPortfolioScore` = mean × (0.5 + 0.5 × min/mean). Live: 93 of 94 controlled artifacts run `collect-water`, 1 `signal`; coverage ≈ [0.112, 0, 0, 0, 0] → score 0.011 (tile 0–1%). **Tile is correct.**
+
+**World finding (design, not code):** only 3 of 93 water collectors show any service. Artifacts are built at processing stations and stay there; a `collect-water` controller fires only when its tile's moisture passes its threshold (0.34–0.68), so collectors on dry station ground never trigger. Clef answers `collect-water` for nearly every build. Changing either (where artifacts sit, or how Clef weighs controller functions) is an owner design call.
+
+### Ranking
+
+1. Post-craft stall and reboot (held on owner's one-early-wake rule).
+2. Artifacts at dry stations rarely serve; one function dominates (design, new).
+3. Validation drops some DeepSeek replies (diagnostic live, none seen).
+4. Slow clock ~0.84/s (design). 5. Held minor tickets.
