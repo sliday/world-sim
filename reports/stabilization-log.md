@@ -711,3 +711,15 @@ Healthy: `lastError` none, diary fine, 7,693 calls today. **Watch:** artifacts 1
 **Promise tested:** a `gather` bot runs a program that can gather (does #38's goal/program mismatch recur for other goals?).
 
 **Evidence:** all 53 gather-goal bots run a program containing `gather-local` (40 `forage`, the rest learned skills with it). Explore: 12 of 19 run learned skills (`scan-local, gather-local, gather-local, seek-station`) instead of `survey`; exploring has no single required step and these skills scan and move, so this is not the incoherence #38 fixed. **No second occurrence**; the cause was limited to build, inspect and maintain.
+
+## 2026-12-02 04:33 UTC, run 55 (shipped: keep dead hubs bots still use at capacity)
+
+**Promise tested:** at the 140 cap, artifacts remain while agents use them (#26 rule).
+
+**Evidence (T3,600,693, cap reached):** 7 capacity removals in ~3,000 ticks, **all 7 used or adopted**: ~101,000 ticks old (dead; working life ~14,300) but the world's busiest hubs, e.g. T3498206-A079 with 3,858 uses and 50 adopters, touched 18 ticks before removal; others 23–50 adopters, touched 0–272 ticks before. Meanwhile 92 working artifacts with no uses or adopters stood. Used/adopted standing fell 36 → 33.
+
+**Cause:** #26's order retired any dead artifact first, ignoring use, while the erosion rule keeps a dead artifact until 21,600 untouched ticks.
+
+**Change:** capacity retirement order is now (oldest first in each class, never the just-built one): dead and unused → unused → dead → oldest. Cap 140 and threshold 0.08 unchanged.
+
+**Falsifying case (new test):** a full world with a dead hub (3,858 uses), an unused working artifact, and a dead unused artifact: the dead unused one goes first, then the unused working one; the hub stays. Fails on the old code, passes now. Suite 354 pass.

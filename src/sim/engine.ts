@@ -1179,18 +1179,23 @@ function build(agent: Agent, state: WorldState, rng: Rng): boolean {
   if (canFork) parent.lastTouchedTick = state.tick;
   state.artifacts.push(artifact);
   if (state.artifacts.length > 140) {
-    // A full world retires a dead artifact first, then the oldest one nobody used or adopted,
-    // and only then the oldest: artifacts remain while agents use them.
-    const dead = state.artifacts.findIndex((candidate) => candidate.health <= 0.08);
-    // The artifact just built sits last and is never a candidate: it has had no chance to be used.
-    const unused = state.artifacts.findIndex(
-      (candidate, index) =>
-        index < state.artifacts.length - 1 &&
-        candidate.uses === 0 &&
-        candidate.adopters.length === 0,
-    );
-    const retired = dead >= 0 ? dead : unused;
-    const [removed] = state.artifacts.splice(retired >= 0 ? retired : 0, 1);
+    // A full world retires, oldest first: a dead artifact nobody used or adopted, then any
+    // unused one, then a dead one, then the oldest. Artifacts remain while agents use them, so
+    // a dead hub that bots still visit outlasts unused work. The artifact just built sits last
+    // and is never a candidate: it has had no chance to be used.
+    const candidate = (test: (artifact: Artifact) => boolean) =>
+      state.artifacts.findIndex(
+        (artifact, index) => index < state.artifacts.length - 1 && test(artifact),
+      );
+    const isUnused = (artifact: Artifact) => artifact.uses === 0 && artifact.adopters.length === 0;
+    const isDead = (artifact: Artifact) => artifact.health <= 0.08;
+    const order = [
+      candidate((artifact) => isDead(artifact) && isUnused(artifact)),
+      candidate(isUnused),
+      candidate(isDead),
+    ];
+    const retired = order.find((index) => index >= 0) ?? 0;
+    const [removed] = state.artifacts.splice(retired, 1);
     if (removed) fossilizeArtifact(state, removed, "capacity");
   }
   addEvent(

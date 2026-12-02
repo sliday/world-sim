@@ -860,6 +860,58 @@ describe("deterministic consequence layer", () => {
     expect(own()).toHaveLength(2);
   });
 
+  it("keeps a dead artifact bots still use over unused work when the world is full", () => {
+    const world = createInitialWorld(260826081, 0);
+    const agent = world.agents[0]!;
+    const station = world.stations.find((candidate) => candidate.kind === "assay")!;
+    agent.inventory.water = 30;
+    agent.inventory.fungus = 30;
+    agent.directive = { ...agent.directive, goal: "build", targetMaterial: "fungus" };
+    agent.script = { ...agent.script, actionId: "fabricate", program: ["build-local"] };
+    const stand = () => {
+      agent.x = station.x;
+      agent.y = station.y;
+      agent.scriptCursor = 0;
+    };
+    stand();
+    advanceWorld(world, 1);
+    const template = world.artifacts.at(-1)!;
+    world.artifacts = Array.from({ length: 140 }, (_, index) => ({
+      ...structuredClone(template),
+      id: `T${String(index).padStart(6, "0")}-A099`,
+      creatorId: "A099",
+      authors: ["A099"],
+      health: 1,
+      uses: 5,
+      adopters: ["A005"],
+    }));
+    const hub = world.artifacts[0]!;
+    hub.health = 0;
+    hub.uses = 3858;
+    const unusedWorking = world.artifacts[60]!;
+    unusedWorking.uses = 0;
+    unusedWorking.adopters = [];
+    const deadUnused = world.artifacts[90]!;
+    deadUnused.uses = 0;
+    deadUnused.adopters = [];
+    deadUnused.health = 0;
+    const has = (id: string) => world.artifacts.some((artifact) => artifact.id === id);
+
+    stand();
+    advanceWorld(world, 1);
+    expect(has(deadUnused.id)).toBe(false);
+    expect(has(hub.id)).toBe(true);
+    expect(has(unusedWorking.id)).toBe(true);
+
+    agent.inventory.water = 30;
+    agent.inventory.fungus = 30;
+    world.artifacts.at(-1)!.adopters.push("A005");
+    stand();
+    advanceWorld(world, 1);
+    expect(has(unusedWorking.id)).toBe(false);
+    expect(has(hub.id)).toBe(true);
+  });
+
   it("retires an unused artifact before a used one when the world is full", () => {
     const world = createInitialWorld(260826081, 0);
     const agent = world.agents[0]!;
