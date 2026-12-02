@@ -697,3 +697,5 @@ Healthy: `lastError` none, diary fine, 7,693 calls today. **Watch:** artifacts 1
 **Change:** `applyDirective` (the path Clef and harness triggers share) falls back to the built-in program (`actionIdForGoal`) when the goal needs a step the chosen skill lacks: build→`build-local`, inspect→`inspect-local`, maintain→`repair-local`. Skills that contain the step are kept. Built-ins `fabricate`, `study`, `steward` each contain theirs.
 
 **Falsifying case (new test):** goal `build` with a known skill lacking `build-local` commits `fabricate`; with a known skill containing `build-local`, the skill stays. Fails on the old code, passes now. Suite 353 pass; harness probe/diagnose tests unaffected. Call budget unchanged.
+
+**Live verification (#38, `5ea2c065`, deployed 23:42 UTC):** in 968 ticks after the switch, 8 builds from 7 bots (before: 3 in ~3,000 ticks, roughly 8× the rate); working artifacts 13 → 24 of 71. Build-goal bots whose program contains `build-local`: 6 of 10; inspect/maintain bots with their step: 8 of 11. The rest still run programs chosen before the switch and pick up the fix at their next decision. No errors or stall; no rollback.
