@@ -699,3 +699,15 @@ Healthy: `lastError` none, diary fine, 7,693 calls today. **Watch:** artifacts 1
 **Falsifying case (new test):** goal `build` with a known skill lacking `build-local` commits `fabricate`; with a known skill containing `build-local`, the skill stays. Fails on the old code, passes now. Suite 353 pass; harness probe/diagnose tests unaffected. Call budget unchanged.
 
 **Live verification (#38, `5ea2c065`, deployed 23:42 UTC):** in 968 ticks after the switch, 8 builds from 7 bots (before: 3 in ~3,000 ticks, roughly 8× the rate); working artifacts 13 → 24 of 71. Build-goal bots whose program contains `build-local`: 6 of 10; inspect/maintain bots with their step: 8 of 11. The rest still run programs chosen before the switch and pick up the fix at their next decision. No errors or stall; no rollback.
+
+## 2026-12-02 00:33 UTC, run 51 (observation; #38 fully in effect)
+
+**Promise tested:** every build/inspect/maintain bot runs a program containing its goal's step, and building continues.
+
+**Evidence (T3,589,201):** build 13/13 with `build-local`, inspect 2/2 with `inspect-local`, maintain 0 bots; no mismatched program left. 23 builds in the last ~3,000 ticks (3 before #38); artifacts 82, working 32 (13 before), 36 used or adopted. `lastError` none. **#38 closed as verified.**
+
+## 2026-12-02 01:33 UTC, run 52 (second-occurrence check; nothing shipped)
+
+**Promise tested:** a `gather` bot runs a program that can gather (does #38's goal/program mismatch recur for other goals?).
+
+**Evidence:** all 53 gather-goal bots run a program containing `gather-local` (40 `forage`, the rest learned skills with it). Explore: 12 of 19 run learned skills (`scan-local, gather-local, gather-local, seek-station`) instead of `survey`; exploring has no single required step and these skills scan and move, so this is not the incoherence #38 fixed. **No second occurrence**; the cause was limited to build, inspect and maintain.
