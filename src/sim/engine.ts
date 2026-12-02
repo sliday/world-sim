@@ -1181,12 +1181,10 @@ function build(agent: Agent, state: WorldState, rng: Rng): boolean {
   if (state.artifacts.length > 140) {
     // A full world retires, oldest first: a dead artifact nobody used or adopted, then any
     // unused one, then a dead one, then the oldest. Artifacts remain while agents use them, so
-    // a dead hub that bots still visit outlasts unused work. The artifact just built sits last
-    // and is never a candidate: it has had no chance to be used.
+    // a dead hub that bots still visit outlasts unused work. Artifacts built this tick are never
+    // candidates: they have had no chance to be used.
     const candidate = (test: (artifact: Artifact) => boolean) =>
-      state.artifacts.findIndex(
-        (artifact, index) => index < state.artifacts.length - 1 && test(artifact),
-      );
+      state.artifacts.findIndex((artifact) => artifact.builtAt < state.tick && test(artifact));
     const isUnused = (artifact: Artifact) => artifact.uses === 0 && artifact.adopters.length === 0;
     const isDead = (artifact: Artifact) => artifact.health <= 0.08;
     const order = [

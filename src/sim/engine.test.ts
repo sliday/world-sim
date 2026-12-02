@@ -906,9 +906,15 @@ describe("deterministic consequence layer", () => {
     agent.inventory.water = 30;
     agent.inventory.fungus = 30;
     world.artifacts.at(-1)!.adopters.push("A005");
+    // Another bot's artifact from this same tick is unused but must not be retired.
+    const sameTick = world.artifacts[30]!;
+    sameTick.uses = 0;
+    sameTick.adopters = [];
+    sameTick.builtAt = world.tick + 1;
     stand();
     advanceWorld(world, 1);
     expect(has(unusedWorking.id)).toBe(false);
+    expect(has(sameTick.id)).toBe(true);
     expect(has(hub.id)).toBe(true);
   });
 
