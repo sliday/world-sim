@@ -723,3 +723,7 @@ Healthy: `lastError` none, diary fine, 7,693 calls today. **Watch:** artifacts 1
 **Change:** capacity retirement order is now (oldest first in each class, never the just-built one): dead and unused → unused → dead → oldest. Cap 140 and threshold 0.08 unchanged.
 
 **Falsifying case (new test):** a full world with a dead hub (3,858 uses), an unused working artifact, and a dead unused artifact: the dead unused one goes first, then the unused working one; the hub stays. Fails on the old code, passes now. Suite 354 pass.
+
+**Review fix:** Bugbot (low) noted that skipping only the last slot let a second same-tick build retire the first one's new artifact; candidates now exclude every artifact with `builtAt` equal to the current tick, and the test covers it.
+
+**Live verification (#41, `56d82b46`, deployed 04:50 UTC):** in 958 ticks after the switch, 17 capacity removals, **0 used or adopted** (before: 7 of 7); used/adopted standing 33 → 36; 104 unused standing. No errors or stall; no rollback.
