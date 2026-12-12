@@ -38,28 +38,26 @@ This is a live implementation track toward the paper's core mechanics, not a rep
 - **World authority:** one SQLite-backed Cloudflare Durable Object
 - **Live updates:** hibernatable WebSockets; alarm-driven deterministic ticks every second (`ALARM_INTERVAL_MS`)
 - **Agent policy:** NullClaw-derived Zig policy core compiled to WebAssembly
-- **Agent decisions:** `cloudflare/clef-flash` through the OpenRouter Decisions API, with the existing `OPENROUTER_API_KEY`.
-- **Text generation:** `~deepseek/deepseek-flash-latest` (paid, reasoning off) for artifact specifications, creative proposals, and the world diary. When text is unavailable, the Clef choice still commits without it.
+- **Agent decisions:** Hybrid Cloudflare Clef routing configured in `wrangler.jsonc` — `CLEF_MODEL = "cloudflare/clef-flash"` for routine open macroturns and `HARNESS_CLEF_MODEL = "cloudflare/clef-2"` for Harness² meta-optimization stages (code default `CLEF_MODEL` is `cloudflare/clef-2`), through the OpenRouter Decisions API with the existing `OPENROUTER_API_KEY`.
+- **Text generation:** `~deepseek/deepseek-flash-latest` (paid, reasoning off, slim task-specific prompts with shared cache sessions) for artifact specifications, creative proposals, and the world diary. When text is unavailable, the Clef choice still commits without it.
 - **Static hosting:** Cloudflare Workers Static Assets
 
 The full native NullClaw daemon does not run inside a Cloudflare Worker. This project uses NullClaw's official edge pattern: networking, secrets, validation, and consequences stay in the Worker host; a tiny Zig/WASM core selects the context policy used for occasional model decisions.
 
 ## Decision mechanics
 
-Clef chooses the goal, material, controller, learned activity, and hold length in one request per agent. Independent agents share the existing pool of six requests.
-Clef rejects choice questions with fewer than two options, so the Worker answers forced choices locally and sends only open ones.
+Clef chooses the goal, material, controller, learned activity, and hold length in one request per open agent decision. Independent agents share the existing pool of six requests.
+Clef rejects choice questions with fewer than two options, so the Worker answers forced choices locally (including emergency water refills, active crafting commitments, and eligible creative-session starts) and sends only open decisions with compacted wire state.
 The Worker validates answer IDs, allowed labels, confidence, and probability distributions before it commits a directive.
 
 The simulator retains physical rules and craft commitments. Routine activities need no text generation.
 Routine speech states the observed terrain. Communication ablations retain their existing silence.
-Builds and new creative sessions use the existing generator for authored descriptions after Clef selects the activity.
+Builds (when build-ready and unblocked by the station guard, reusing unspent specifications across travel macroturns) and eligible creative sessions (gated on NullClaw `facilitate_extension` preconditions and informed of existing program signatures) use the text generator with slim task-specific schemas after Clef selects the activity.
 
 The Worker counts attempted API requests against the daily cap, including separate generation calls.
 Quota errors stop provider calls until the cooldown expires. A daily generation limit suspends that provider until the next UTC day.
 
-Clef Flash is the 9B member of Cloudflare's Clef decision model family, a Qwen3.5-9B fine-tune served on Workers AI.
-A live probe on 2026-10-19 accepted seven decisions in 0.3 to 1 second each, at about $0.00003 per decision. The Worker records the returned model on each accepted directive.
-Local tests and a live API probe validate the contract; they do not establish gains in decision quality, cost, or latency.
+Clef 2 (`cloudflare/clef-2`) is Cloudflare's second-generation Qwen4-35B-A3B MoE decision model ($0.24 / 1M input tokens, $0 output tokens). `CLEF_MODEL` (and optional `HARNESS_CLEF_MODEL` for Harness² stages) can be overridden in `wrangler.jsonc` — for example to `cloudflare/clef-flash` ($0.038 / 1M input) for a lower cost floor or a hybrid setup. The Worker records the returned model on each accepted directive.
 
 The scheduler follows SwarmWorld's fixed per-agent macroturn phases rather than selecting whichever agents look stale. The paper's primary population study used a 50-tick interval; this observatory uses 600 ticks. The Worker advances one authoritative tick every second, so each bot attempts one primitive per second and a macroturn lasts 10 minutes; with the holds described below, a bot reassesses every 10 to 80 minutes unless a wake condition fires sooner. Every 10 ticks each bot gets a decision check on its own phase, and it calls the model only when its hold has ended or a wake condition has fired. Production ticks have run at one second and at 10 seconds, so the world's history mixes both rates. The Worker records each configured rate as a tick epoch in the world state, and age labels convert ticks to wall-clock time through those epochs. A macroturn is resolved before its candidate world tick, and retryable provider failures preserve the activity and scheduled tick instead of silently skipping an agent.
 
@@ -93,9 +91,9 @@ Migration starts each clock from recorded evidence. An artifact no agent ever to
 - A deference link runs from bot A to bot B when A uses or inspects B's artifact (weight 1), measures its service (+1), repairs it (+1), forks it (3, and 1 for each older author in that lineage), or learns a skill B authored (3). Forking and learning weigh more because they cost a build or two gathered materials.
 - Speech does not count. Bots address the nearest bot, recipients cannot refuse a message, and the world never records whether a listener acted on it. The page shows heard-by counts for context only.
 - Prestige is weighted PageRank over those links with damping 0.85, so deference from a respected bot counts more. 1.00 is an equal share.
-- The population metrics are the Gini and top-10% share of prestige above the PageRank floor, triad transitivity (1 for a strict ladder, 0 for random direction), and the deepest fork generation. A seeded null model keeps every bot's outgoing links and re-aims each one at a random bot 100 times. Concentration counts as beyond chance when fewer than 5% of those shuffles reach the measured Gini. The null ignores geography, so a bot beside a busy station can exceed chance without anyone choosing it.
+- The population metrics are the Gini and top-10% share of prestige above the PageRank floor, triad transitivity (1 for a strict ladder, 0 for random direction), weighted dyadic reciprocity (0% strictly one-way, 100% completely mutual exchange), and the deepest fork generation, computed both overall and separately for physical artifacts (`adopt`, `inspect`, `maintain`, `fork`, `lineage`) vs learned skills (`learn`). A seeded item-authorship-preserving null model (`item-authorship-shuffle`) keeps each authored artifact (with its adopters, inspectors, repairers, and forks) and each authored skill (with its learners) intact as one work unit and assigns each unit to a random bot 100 times, establishing 95th-percentile ceilings for Gini, top-10% share, and transitivity. Concentration counts as beyond chance when fewer than 5% of those shuffles reach the measured Gini. The null still ignores geography, so a bot beside a busy station can exceed chance without anyone choosing it.
 - Below 10 links the page shows no ranking, and below 5 fully resolved triads it shows no transitivity. `src/sim/hierarchy.ts` returns those metrics as undefined, never as 0.
-- The Durable Object writes a snapshot to its SQLite `hierarchy_snapshots` table every 600 ticks. Past 720 rows it drops every other row in the older half, so the series keeps its first row and full span at coarser spacing. `GET /api/hierarchy` returns the current ranking and the series.
+- The Durable Object writes a snapshot to its SQLite `hierarchy_snapshots` table every 600 ticks. Past 720 rows it keeps the first baseline row and the newest quarter at native 600-tick spacing, and removes whichever older interior row leaves the smallest merged tick gap so old history stays evenly distributed without collapsing into multi-million-tick gaps. `GET /api/hierarchy` returns the current ranking and the series.
 - Tracking starts at deploy. The first row is a labeled baseline of the state at that moment, which already includes links built earlier; no earlier history is reconstructed.
 - Pruning does not erase prestige. `computeHierarchy` reads `world.fossils`, so eroded artifacts keep their users, inspectors, repairers, and forks, and extinct skills keep every bot that knew them. A bot that forgot a living skill (`forgottenBy`) still counts as a learner. Only fossils pushed out of the 256-artifact and 128-skill archive drop out.
 - Bots never see their rank. The hierarchy module feeds no observation, memory, or model prompt, and a test checks that measuring leaves the world unchanged.

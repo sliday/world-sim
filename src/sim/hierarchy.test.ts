@@ -7,12 +7,18 @@ import {
   DEFERENCE_WEIGHTS,
   gini,
   hierarchyHistoryPoint,
+  HIERARCHY_MAX_SNAPSHOTS,
   HIERARCHY_MIN_EDGES,
+  HIERARCHY_NULL_MODEL_VERSION,
+  nullModelConcentration,
   pageRank,
+  selectTicksToPrune,
   topDecileShare,
   triadTransitivity,
+  weightedReciprocity,
   type DeferenceEdge,
 } from "./hierarchy";
+import { Rng } from "./rng";
 import {
   ARTIFACT_DECAY_WINDOW_TICKS,
   ARTIFACT_SERVICE_CUTOFF,
@@ -159,6 +165,8 @@ describe("measured hierarchy", () => {
       artifacts: 0,
       skills: 1,
       skillUses: 4,
+      fossilArtifacts: 0,
+      fossilSkills: 0,
     });
   });
 
@@ -363,6 +371,14 @@ describe("measured hierarchy", () => {
     expect(received(before, "A010")).toMatchObject({ learn: 3, deferrers: 3 });
     expect(received(after, "A010")).toEqual(received(before, "A010"));
     expect(after.metrics).toMatchObject({ fossilArtifacts: 2, fossilSkills: 1 });
+    expect(after.agents.find((agent) => agent.id === "A001")!.authored).toMatchObject({
+      artifacts: 0,
+      fossilArtifacts: 1,
+    });
+    expect(after.agents.find((agent) => agent.id === "A010")!.authored).toMatchObject({
+      skills: 1,
+      fossilSkills: 1,
+    });
   });
 
   it("measures a live engine world without mutating it or reaching agent observations", () => {
@@ -398,12 +414,168 @@ describe("measured hierarchy", () => {
       expect(agent.received.weight).toBe(0);
 
     const point = hierarchyHistoryPoint(report, "baseline", 1234);
-    expect(point).toMatchObject({ tick: world.tick, kind: "baseline", createdAt: 1234 });
+    expect(point).toMatchObject({
+      tick: world.tick,
+      kind: "baseline",
+      createdAt: 1234,
+      nullModelVersion: HIERARCHY_NULL_MODEL_VERSION,
+    });
     expect(point.leaders[0]!.id).toBe(report.agents[0]!.id);
+    expect(report.method.nullModel).toBe(HIERARCHY_NULL_MODEL_VERSION);
 
     for (const agent of world.agents)
       expect(JSON.stringify(decisionObservation(world, agent))).not.toMatch(
         /\b(prestige|rank|ranking|hierarchy)\b/i,
       );
   }, 15_000);
+
+  it("measures weighted dyadic reciprocity from one-way ladders to symmetric peer exchange", () => {
+    const nodes = ["A", "B", "C", "D"];
+    const oneWay: DeferenceEdge[] = [
+      { fromId: "B", toId: "A", weight: 3 },
+      { fromId: "C", toId: "A", weight: 2 },
+      { fromId: "D", toId: "B", weight: 1 },
+    ];
+    expect(weightedReciprocity(nodes, oneWay)).toEqual({
+      reciprocity: 0,
+      mutualPairs: 0,
+      directedPairs: 3,
+    });
+
+    const symmetric: DeferenceEdge[] = [
+      { fromId: "A", toId: "B", weight: 5 },
+      { fromId: "B", toId: "A", weight: 5 },
+    ];
+    expect(weightedReciprocity(nodes, symmetric)).toEqual({
+      reciprocity: 1,
+      mutualPairs: 1,
+      directedPairs: 1,
+    });
+
+    const asymmetric: DeferenceEdge[] = [
+      { fromId: "A", toId: "B", weight: 3 },
+      { fromId: "B", toId: "A", weight: 1 },
+    ];
+    expect(weightedReciprocity(nodes, asymmetric)).toEqual({
+      reciprocity: 0.5,
+      mutualPairs: 1,
+      directedPairs: 1,
+    });
+
+    expect(computeHierarchy(emptyWorld()).metrics.reciprocity).toBeUndefined();
+  });
+
+  it("avoids false positives on random skill authorship while isolating a real artifact hierarchy", () => {
+    const ids = agentIds(100);
+    const world = emptyWorld();
+    const rng = new Rng(1337);
+
+    // 150 skills with uniformly random authors, each learned by ~40 random bots:
+    // massive weight and Poisson authorship skew, but zero true hierarchy.
+    for (let s = 0; s < 150; s += 1) {
+      const authorId = ids[rng.int(ids.length)]!;
+      const skillId = `a-rand-${s}`;
+      world.actionLibrary.push({
+        id: skillId,
+        name: skillId,
+        icon: "✶",
+        algorithm: "x",
+        program: ["scan-local"],
+        authorId,
+        createdTick: 0,
+        uses: 1,
+        recipe: ["water", "mineral"],
+      });
+      for (let k = 0; k < 55; k += 1) {
+        const learner = world.agents[rng.int(ids.length)]!;
+        if (learner.id !== authorId && !learner.knownActionIds.includes(skillId)) {
+          learner.knownActionIds.push(skillId);
+        }
+      }
+    }
+
+    // 30 distinct physical artifacts all authored by A001 and adopted one-way:
+    // smaller total weight than skills, but a genuine concentrated hierarchy.
+    world.artifacts = ids
+      .slice(1, 31)
+      .map((adopter, index) => artifact(`phys-${index}`, "A001", { adopters: [adopter] }));
+
+    const report = computeHierarchy(world, { nullSamples: 80 });
+    expect(allFinite(report)).toBe(true);
+
+    const { artifacts, skills } = report.metrics.channels;
+    expect(skills.weightShare).toBeGreaterThan(0.9);
+    expect(skills.nullModel?.exceedsChance).toBe(false);
+    expect(skills.reciprocity!).toBeGreaterThan(0.25);
+    expect(skills.nullModel?.transitivityP95).toBeDefined();
+
+    expect(artifacts.nullModel?.exceedsChance).toBe(true);
+    expect(artifacts.reciprocity).toBe(0);
+    expect(artifacts.leaders[0]?.id).toBe("A001");
+    expect(report.agents.find((agent) => agent.id === "A001")!.channelPrestige.artifactsRank).toBe(
+      1,
+    );
+  });
+
+  it("handles degenerate and edge-only inputs to nullModelConcentration safely", () => {
+    const empty = nullModelConcentration(["A"], [], { gini: 0, topDecile: 0 }, 7, 10);
+    expect(empty.exceedsChance).toBe(false);
+    expect(empty.items).toBe(0);
+
+    const nodes = agentIds(20);
+    const starEdges: DeferenceEdge[] = nodes.slice(1, 15).map((fromId) => ({
+      fromId,
+      toId: "A001",
+      weight: 2,
+    }));
+    const result = nullModelConcentration(nodes, starEdges, { gini: 0.95, topDecile: 1 }, 42, 40);
+    expect(result.items).toBe(14);
+    expect(result.exceedsChance).toBe(true);
+  });
+
+  it("thins long history with minimum-gap pruning without collapsing into multi-million-tick voids", () => {
+    expect(selectTicksToPrune([0, 600, 1200], 10)).toEqual([]);
+
+    // Simulate 5,000 sequential 600-tick snapshots under the 720-row cap.
+    const stored: number[] = [];
+    for (let step = 0; step < 5_000; step += 1) {
+      stored.push(step * 600);
+      const prune = selectTicksToPrune(stored, HIERARCHY_MAX_SNAPSHOTS);
+      if (prune.length) {
+        const drop = new Set(prune);
+        let write = 0;
+        for (let read = 0; read < stored.length; read += 1) {
+          if (!drop.has(stored[read]!)) {
+            stored[write] = stored[read]!;
+            write += 1;
+          }
+        }
+        stored.length = write;
+      }
+    }
+
+    expect(stored).toHaveLength(HIERARCHY_MAX_SNAPSHOTS);
+    expect(stored[0]).toBe(0);
+    expect(stored.at(-1)).toBe(4_999 * 600);
+
+    // The newest quarter (180 rows) preserves native 600-tick spacing.
+    const reserveStart = stored.length - Math.floor(HIERARCHY_MAX_SNAPSHOTS * 0.25);
+    for (let i = reserveStart + 1; i < stored.length; i += 1) {
+      expect(stored[i]! - stored[i - 1]!).toBe(600);
+    }
+
+    // No giant void forms anywhere across the 3M-tick span.
+    let maxGap = 0;
+    for (let i = 1; i < stored.length; i += 1) {
+      maxGap = Math.max(maxGap, stored[i]! - stored[i - 1]!);
+    }
+    expect(maxGap).toBeLessThanOrEqual(19_200);
+
+    // An existing legacy canyon is never widened when new points arrive.
+    const legacy = [401_319, ...Array.from({ length: 720 }, (_, i) => 3_254_919 + i * 600)];
+    const legacyPrune = selectTicksToPrune(legacy, HIERARCHY_MAX_SNAPSHOTS);
+    expect(legacyPrune).toEqual([3_255_519]);
+    expect(legacyPrune).not.toContain(401_319);
+    expect(legacyPrune).not.toContain(3_254_919);
+  });
 });

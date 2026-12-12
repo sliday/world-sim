@@ -161,8 +161,8 @@ body {
 }
 
 .ranking-summary div {
-  min-height: 112px;
-  padding: 18px;
+  min-height: 98px;
+  padding: 15px 16px;
   border-right: 1px solid rgba(242, 237, 207, 0.18);
   border-bottom: 1px solid rgba(242, 237, 207, 0.18);
 }
@@ -261,6 +261,124 @@ body {
   letter-spacing: 0.06em;
 }
 
+.ranking-header-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px 14px;
+}
+
+.ranking-segmented {
+  display: inline-flex;
+  border: 1px solid rgba(242, 237, 207, 0.24);
+  background: rgba(12, 27, 28, 0.9);
+}
+
+.ranking-segmented button {
+  padding: 6px 10px;
+  border: 0;
+  border-right: 1px solid rgba(242, 237, 207, 0.2);
+  color: rgba(242, 237, 207, 0.72);
+  background: transparent;
+  font-family: var(--font-data);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+}
+
+.ranking-segmented button:last-child {
+  border-right: 0;
+}
+
+.ranking-segmented button:hover {
+  color: var(--cream);
+  background: rgba(242, 237, 207, 0.06);
+}
+
+.ranking-segmented button[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--acid);
+  font-weight: 700;
+}
+
+.ranking-channels {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  border-bottom: 1px solid rgba(242, 237, 207, 0.18);
+  background: rgba(242, 237, 207, 0.14);
+}
+
+.ranking-channel-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 18px;
+  border: 0;
+  color: inherit;
+  background: #0a1819;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ranking-channel-card:hover {
+  background: #0f2123;
+}
+
+.ranking-channel-card.active {
+  box-shadow: inset 3px 0 0 var(--acid);
+  background: #102325;
+}
+
+.ranking-channel-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.ranking-channel-head strong {
+  font-family: var(--font-display);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+
+.ranking-channel-badge {
+  padding: 2px 6px;
+  color: var(--ink);
+  background: rgba(242, 237, 207, 0.78);
+  font-family: var(--font-data);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.ranking-channel-badge.signal {
+  background: var(--acid);
+}
+
+.ranking-channel-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  color: rgba(242, 237, 207, 0.8);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+.ranking-channel-stats b {
+  color: var(--aqua);
+  font-weight: 600;
+}
+
+.ranking-channel-sub {
+  color: rgba(242, 237, 207, 0.56);
+  font-size: 10px;
+  letter-spacing: 0.05em;
+}
+
 .ranking-quiet {
   margin: 0;
   padding: 14px 18px;
@@ -334,6 +452,12 @@ body {
   fill: none;
   stroke-width: 2;
   stroke-linejoin: round;
+}
+
+.ranking-chart .series path.gap-bridge {
+  stroke-width: 1.25;
+  stroke-dasharray: 2 5;
+  opacity: 0.45;
 }
 
 .ranking-chart .series.measured path {
@@ -642,6 +766,10 @@ body {
   .ranking-chart,
   .ranking-chart.wide {
     grid-column: auto;
+  }
+
+  .ranking-channels {
+    grid-template-columns: 1fr;
   }
 }
 

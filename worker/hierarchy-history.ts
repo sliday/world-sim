@@ -3,6 +3,7 @@ import {
   hierarchyHistoryPoint,
   HIERARCHY_MAX_SNAPSHOTS,
   HIERARCHY_SNAPSHOT_INTERVAL_TICKS,
+  selectTicksToPrune,
   type HierarchyApiResponse,
   type HierarchyHistoryPoint,
   type HierarchyReport,
@@ -73,25 +74,24 @@ export class HierarchyHistoryStore {
   }
 
   /**
-   * Bound the table without dropping its start: past the cap, every other row
-   * in the older half goes, so old history keeps its span at coarser spacing.
+   * Bound the table without collapsing old history: pins the baseline row and
+   * keeps the newest quarter at native spacing, pruning whichever older
+   * interior row leaves the smallest merged tick gap.
    */
   private thin(): void {
-    const count =
-      this.sql
-        .exec<{ [key: string]: SqlStorageValue; count: number }>(
-          "SELECT COUNT(*) AS count FROM hierarchy_snapshots",
-        )
-        .toArray()[0]?.count ?? 0;
-    if (count <= HIERARCHY_MAX_SNAPSHOTS) return;
-    this.sql.exec(
-      `DELETE FROM hierarchy_snapshots WHERE tick IN (
-         SELECT tick FROM (
-           SELECT tick, ROW_NUMBER() OVER (ORDER BY tick) AS position FROM hierarchy_snapshots
-         ) WHERE position > 1 AND position <= ? AND position % 2 = 0
-       )`,
-      Math.floor(count / 2),
-    );
+    const ticks = this.sql
+      .exec<{ [key: string]: SqlStorageValue; tick: number }>(
+        "SELECT tick FROM hierarchy_snapshots ORDER BY tick ASC",
+      )
+      .toArray()
+      .map((row) => row.tick);
+    const prune = selectTicksToPrune(ticks, HIERARCHY_MAX_SNAPSHOTS);
+    if (!prune.length) return;
+    for (let offset = 0; offset < prune.length; offset += 64) {
+      const batch = prune.slice(offset, offset + 64);
+      const placeholders = batch.map(() => "?").join(", ");
+      this.sql.exec(`DELETE FROM hierarchy_snapshots WHERE tick IN (${placeholders})`, ...batch);
+    }
   }
 
   read(): HierarchyHistoryPoint[] {
