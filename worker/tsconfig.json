@@ -6,5 +6,10 @@
     "noEmit": true
   },
   "include": ["./**/*.ts", "../src/sim/**/*.ts"],
-  "exclude": ["../src/sim/client.ts", "../src/sim/renderer.ts", "../src/sim/possession-3d.ts"]
+  "exclude": [
+    "../src/sim/client.ts",
+    "../src/sim/renderer.ts",
+    "../src/sim/possession-3d.ts",
+    "../src/sim/possession-audio.ts"
+  ]
 }

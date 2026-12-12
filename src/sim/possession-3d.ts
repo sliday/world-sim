@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { generateBotAppearance, type BotAppearance } from "./bot-appearance";
 import type { IManualActionOutcome, ManualActionKind } from "./engine";
+import { PossessionAudioEngine } from "./possession-audio";
 import {
   BOT_EYE_HEIGHT,
   PossessionSandboxController,
@@ -14,6 +15,15 @@ import {
   type IMovementInput,
   type IPossessionHudState,
 } from "./possession-sandbox";
+import {
+  buildRadarBlips,
+  computeActionReadiness,
+  computeStormAtmosphere,
+  findArtifactLineagePairs,
+  type IActionReadiness,
+  type IAtmosphereMood,
+  type IRadarBlip,
+} from "./qol-helpers";
 import {
   WORLD_HEIGHT,
   WORLD_WIDTH,
@@ -67,10 +77,19 @@ const MODE_HEX: Readonly<Record<Agent["mode"], number>> = {
   creating: 0xdbf45c,
 };
 
+/** Extended HUD payload delivered at ~15 Hz to the optical visor DOM overlay. */
+export interface IPossessionVisorFrame extends IPossessionHudState {
+  readiness: IActionReadiness;
+  radarBlips: IRadarBlip[];
+  atmosphere: IAtmosphereMood;
+  muted: boolean;
+}
+
 /** Callbacks from the 3D possession viewer back to the visor HUD overlay. */
 export interface IPossessionViewerCallbacks {
-  onHudUpdate: (hud: IPossessionHudState) => void;
+  onHudUpdate: (hud: IPossessionVisorFrame) => void;
   onPointerLockChange: (locked: boolean) => void;
+  onSpeakPrompt?: () => void;
   onExitRequest: () => void;
 }
 
@@ -85,6 +104,7 @@ export interface IPossessionViewer {
   triggerScanPulse: () => void;
   requestPointerLock: () => void;
   possessLookTarget: () => boolean;
+  toggleMute: () => boolean;
   dispose: () => void;
 }
 
@@ -550,11 +570,19 @@ export function createPossessionViewer(
   callbacks: IPossessionViewerCallbacks,
 ): IPossessionViewer {
   const controller = new PossessionSandboxController(initialSnapshot, initialAgentId);
+  let initialMuted = false;
+  try {
+    initialMuted = localStorage.getItem("stigmergy:visor-muted") === "true";
+  } catch {
+    initialMuted = false;
+  }
+  const audio = new PossessionAudioEngine(initialMuted);
 
   const scene = new THREE.Scene();
   const fogColor = new THREE.Color(0x194245);
+  const sceneFog = new THREE.FogExp2(0x194245, 0.0128);
   scene.background = fogColor;
-  scene.fog = new THREE.FogExp2(0x194245, 0.0128);
+  scene.fog = sceneFog;
 
   const width = Math.max(1, host.clientWidth || window.innerWidth);
   const height = Math.max(1, host.clientHeight || window.innerHeight);
@@ -584,7 +612,9 @@ export function createPossessionViewer(
 
   // Sky dome & celestial backdrop follow camera translation.
   const skyRoot = new THREE.Group();
-  skyRoot.add(createAlienSkyDome());
+  const skyDome = createAlienSkyDome();
+  const skyUniforms = (skyDome.material as THREE.ShaderMaterial).uniforms;
+  skyRoot.add(skyDome);
   skyRoot.add(createCelestialGroup(initialSnapshot.seed));
   scene.add(skyRoot);
 
@@ -743,6 +773,45 @@ export function createPossessionViewer(
   scene.add(scanRing);
   let scanPulseAge = -1;
 
+  // Floating 3D plasma lineage arcs connecting parent -> child artifacts.
+  const MAX_LINEAGE_VERTS = 1_600;
+  const lineagePositions = new Float32Array(MAX_LINEAGE_VERTS * 3);
+  const lineageGeo = new THREE.BufferGeometry();
+  lineageGeo.setAttribute("position", new THREE.BufferAttribute(lineagePositions, 3));
+  lineageGeo.setDrawRange(0, 0);
+  const lineageLines = new THREE.LineSegments(
+    lineageGeo,
+    new THREE.LineBasicMaterial({
+      color: 0xe995d0,
+      transparent: true,
+      opacity: 0.55,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  lineageLines.frustumCulled = false;
+  scene.add(lineageLines);
+
+  // Subtle glowing stigmergic trail breadcrumbs along recent bot paths.
+  const MAX_TRAIL_POINTS = 1_200;
+  const trailPositions = new Float32Array(MAX_TRAIL_POINTS * 3);
+  const trailGeo = new THREE.BufferGeometry();
+  trailGeo.setAttribute("position", new THREE.BufferAttribute(trailPositions, 3));
+  trailGeo.setDrawRange(0, 0);
+  const trailPoints = new THREE.Points(
+    trailGeo,
+    new THREE.PointsMaterial({
+      color: 0x7de1db,
+      size: 0.34,
+      transparent: true,
+      opacity: 0.48,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  trailPoints.frustumCulled = false;
+  scene.add(trailPoints);
+
   // Dynamic entity pools.
   const stationVisuals = new Map<string, IStationVisual>();
   const artifactVisuals = new Map<string, IArtifactVisual>();
@@ -752,7 +821,85 @@ export function createPossessionViewer(
   let anchorX = Math.floor(controller.pose.x);
   let anchorY = Math.floor(controller.pose.y);
   let lastTerrainRebuildTick = -1;
+  let lastOverlaySyncTick = -1;
   let diveProgress = 0; // 0 -> 1 Dungeon Keeper dive-in swoop
+
+  const buildHudFrame = (hud: IPossessionHudState): IPossessionVisorFrame => {
+    const world = controller.activeSnapshot;
+    return {
+      ...hud,
+      readiness: computeActionReadiness(world, hud.agent, hud.pose.x, hud.pose.y),
+      radarBlips: buildRadarBlips(world, hud.pose, controller.possessedId, 22),
+      atmosphere: computeStormAtmosphere(world.tick, hud.tile.moisture, hud.tile.contamination),
+      muted: audio.muted,
+    };
+  };
+
+  /** Rebuild 3D artifact lineage arcs and nearby bot stigmergic trail breadcrumbs. */
+  const rebuildLineageAndTrails = (world: PublicWorldSnapshot): void => {
+    let lv = 0;
+    const pairs = findArtifactLineagePairs(world.artifacts);
+    for (const { parent, child } of pairs) {
+      if (lv + 16 >= MAX_LINEAGE_VERTS) break;
+      const px = wrappedDelta(anchorX, parent.x + 0.5, WORLD_WIDTH);
+      const py = wrappedDelta(anchorY, parent.y + 0.5, WORLD_HEIGHT);
+      const cx = wrappedDelta(anchorX, child.x + 0.5, WORLD_WIDTH);
+      const cy = wrappedDelta(anchorY, child.y + 0.5, WORLD_HEIGHT);
+      if (
+        Math.abs(px) > PATCH_RADIUS_TILES &&
+        Math.abs(cx) > PATCH_RADIUS_TILES &&
+        Math.abs(py) > PATCH_RADIUS_TILES &&
+        Math.abs(cy) > PATCH_RADIUS_TILES
+      ) {
+        continue;
+      }
+      if (Math.hypot(cx - px, cy - py) > PATCH_RADIUS_TILES * 1.4) continue;
+      const p3x = px * TILE_WORLD_SCALE;
+      const p3z = py * TILE_WORLD_SCALE;
+      const p3y = sampleTerrainHeight(world, parent.x + 0.5, parent.y + 0.5) + 2.4;
+      const c3x = cx * TILE_WORLD_SCALE;
+      const c3z = cy * TILE_WORLD_SCALE;
+      const c3y = sampleTerrainHeight(world, child.x + 0.5, child.y + 0.5) + 2.4;
+      const arcLift = Math.min(8, 1.8 + Math.hypot(c3x - p3x, c3z - p3z) * 0.14);
+      const segs = 6;
+      for (let s = 0; s < segs; s += 1) {
+        const t0 = s / segs;
+        const t1 = (s + 1) / segs;
+        const lift0 = Math.sin(t0 * Math.PI) * arcLift;
+        const lift1 = Math.sin(t1 * Math.PI) * arcLift;
+        lineagePositions[lv * 3] = p3x + (c3x - p3x) * t0;
+        lineagePositions[lv * 3 + 1] = p3y + (c3y - p3y) * t0 + lift0;
+        lineagePositions[lv * 3 + 2] = p3z + (c3z - p3z) * t0;
+        lv += 1;
+        lineagePositions[lv * 3] = p3x + (c3x - p3x) * t1;
+        lineagePositions[lv * 3 + 1] = p3y + (c3y - p3y) * t1 + lift1;
+        lineagePositions[lv * 3 + 2] = p3z + (c3z - p3z) * t1;
+        lv += 1;
+      }
+    }
+    lineageGeo.setDrawRange(0, lv);
+    (lineageGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+
+    let tp = 0;
+    for (const agent of world.agents) {
+      const isSelf = agent.id === controller.possessedId;
+      if (!isSelf && Number(agent.id.slice(1)) % 3 !== 0) continue;
+      for (let i = 0; i < agent.trail.length; i += 2) {
+        if (tp >= MAX_TRAIL_POINTS) break;
+        const pt = agent.trail[i]!;
+        const dx = wrappedDelta(anchorX, pt.x + 0.5, WORLD_WIDTH);
+        const dy = wrappedDelta(anchorY, pt.y + 0.5, WORLD_HEIGHT);
+        if (Math.abs(dx) > PATCH_RADIUS_TILES || Math.abs(dy) > PATCH_RADIUS_TILES) continue;
+        trailPositions[tp * 3] = dx * TILE_WORLD_SCALE;
+        trailPositions[tp * 3 + 1] = sampleWalkFloorHeight(world, pt.x + 0.5, pt.y + 0.5) + 0.16;
+        trailPositions[tp * 3 + 2] = dy * TILE_WORLD_SCALE;
+        tp += 1;
+      }
+    }
+    trailGeo.setDrawRange(0, tp);
+    (trailGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    lastOverlaySyncTick = world.tick;
+  };
 
   /** Rebuild the toroidal terrain height/color patch and biome flora around `(anchorX, anchorY)`. */
   const rebuildTerrainPatch = (world: PublicWorldSnapshot): void => {
@@ -926,6 +1073,7 @@ export function createPossessionViewer(
   };
 
   rebuildTerrainPatch(controller.activeSnapshot);
+  rebuildLineageAndTrails(controller.activeSnapshot);
 
   // Keyboard & pointer look controls.
   const input: IMovementInput = {
@@ -966,6 +1114,12 @@ export function createPossessionViewer(
 
   const onPointerDown = (event: PointerEvent): void => {
     if (event.button !== 0) return;
+    audio.unlock();
+    if (pointerLocked) {
+      // Dungeon Keeper instant left-click body-hop when aiming at another bot.
+      if (possessLookTarget()) audio.playDive();
+      return;
+    }
     draggingLook = true;
     lastPointerX = event.clientX;
     lastPointerY = event.clientY;
@@ -976,6 +1130,7 @@ export function createPossessionViewer(
   };
 
   const onDoubleClick = (): void => {
+    audio.unlock();
     if (!pointerLocked && renderer.domElement.requestPointerLock) {
       void renderer.domElement.requestPointerLock();
     }
@@ -984,6 +1139,18 @@ export function createPossessionViewer(
   const triggerScanPulse = (): void => {
     scanPulseAge = 0;
     scanRing.visible = true;
+    audio.playScan();
+  };
+
+  const toggleMute = (): boolean => {
+    const nextMuted = !audio.muted;
+    audio.setMuted(nextMuted);
+    try {
+      localStorage.setItem("stigmergy:visor-muted", String(nextMuted));
+    } catch {
+      // Ignore storage errors in private browsing.
+    }
+    return nextMuted;
   };
 
   const possessLookTarget = (): boolean => {
@@ -991,7 +1158,9 @@ export function createPossessionViewer(
     const switched = controller.switchAgent(latestHud.scanTarget.id);
     if (switched) {
       diveProgress = 0.45;
+      audio.playDive();
       rebuildTerrainPatch(controller.activeSnapshot);
+      rebuildLineageAndTrails(controller.activeSnapshot);
     }
     return switched;
   };
@@ -1000,6 +1169,7 @@ export function createPossessionViewer(
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) {
       return;
     }
+    audio.unlock();
     const code = event.code;
     if (code === "KeyW" || code === "ArrowUp") input.forward = true;
     else if (code === "KeyS" || code === "ArrowDown") input.backward = true;
@@ -1007,29 +1177,45 @@ export function createPossessionViewer(
     else if (code === "KeyD" || code === "ArrowRight") input.right = true;
     else if (code === "ShiftLeft" || code === "ShiftRight") input.sprint = true;
     else if (code === "Space") {
+      if (!input.jump && controller.pose.altitude <= 0.02) audio.playHop();
       input.jump = true;
       event.preventDefault();
     } else if (code === "KeyE") {
-      controller.triggerAction("gather");
+      const res = controller.triggerAction("gather");
+      audio.playAction("gather", res.ok);
     } else if (code === "KeyB") {
-      controller.triggerAction("build");
+      const res = controller.triggerAction("build");
+      audio.playAction("build", res.ok);
     } else if (code === "KeyQ") {
-      controller.triggerAction("inspect");
+      const res = controller.triggerAction("inspect");
+      audio.playAction("inspect", res.ok);
     } else if (code === "KeyR") {
-      controller.triggerAction("repair");
+      const res = controller.triggerAction("repair");
+      audio.playAction("repair", res.ok);
     } else if (code === "KeyT") {
-      controller.triggerAction("speak");
+      if (callbacks.onSpeakPrompt) {
+        event.preventDefault();
+        if (pointerLocked) document.exitPointerLock();
+        callbacks.onSpeakPrompt();
+      } else {
+        const res = controller.triggerAction("speak");
+        audio.playAction("speak", res.ok);
+      }
     } else if (code === "KeyH") {
       triggerScanPulse();
       controller.triggerAction("scan");
     } else if (code === "KeyV") {
       possessLookTarget();
+    } else if (code === "KeyM") {
+      toggleMute();
     } else if (code === "BracketLeft") {
       controller.cycleAgent(-1);
       diveProgress = 0.5;
+      audio.playDive();
     } else if (code === "BracketRight") {
       controller.cycleAgent(1);
       diveProgress = 0.5;
+      audio.playDive();
     } else if (code === "Escape" && !pointerLocked) {
       callbacks.onExitRequest();
     }
@@ -1064,8 +1250,15 @@ export function createPossessionViewer(
 
   let prevTime = performance.now();
   let lastHudEmit = 0;
+  const calmHorizon = new THREE.Color(0x2d6664);
+  const stormHorizon = new THREE.Color(0x3a2c4a);
+  const activeHorizon = new THREE.Color();
 
   renderer.setAnimationLoop((now) => {
+    if (document.hidden) {
+      prevTime = now;
+      return;
+    }
     const dt = Math.min(0.1, Math.max(0.001, (now - prevTime) / 1000));
     prevTime = now;
 
@@ -1074,6 +1267,25 @@ export function createPossessionViewer(
     latestHud = hud;
     const world = controller.activeSnapshot;
     const pose = controller.pose;
+
+    // Storm-synced alien sky, sun sweep, fog density, and ambient wind modulation.
+    const mood = computeStormAtmosphere(world.tick, hud.tile.moisture, hud.tile.contamination);
+    const sunX = Math.cos(mood.sunAzimuth) * 72;
+    const sunY = 18 + mood.sunElevation * 78;
+    const sunZ = Math.sin(mood.sunAzimuth) * 72;
+    sunLight.position.set(sunX, sunY, sunZ);
+    sunLight.intensity = 1.25 + mood.sunElevation * 0.65 - mood.storminess * 0.25;
+    if (skyUniforms.uSunDir?.value instanceof THREE.Vector3) {
+      skyUniforms.uSunDir.value.set(sunX, sunY, sunZ).normalize();
+    }
+    activeHorizon.copy(calmHorizon).lerp(stormHorizon, mood.storminess * 0.45);
+    if (skyUniforms.uHorizonColor?.value instanceof THREE.Color) {
+      skyUniforms.uHorizonColor.value.copy(activeHorizon);
+    }
+    sceneFog.color.copy(activeHorizon).multiplyScalar(0.65);
+    sceneFog.density = mood.fogDensity;
+    renderer.toneMappingExposure = mood.exposure;
+    audio.updateAtmosphere(mood.storminess);
 
     // Re-center the toroidal terrain patch smoothly whenever the bot wanders 4 tiles from anchor.
     const anchorDistX = Math.abs(wrappedDelta(anchorX, pose.x, WORLD_WIDTH));
@@ -1086,6 +1298,9 @@ export function createPossessionViewer(
       anchorX = Math.floor(pose.x);
       anchorY = Math.floor(pose.y);
       rebuildTerrainPatch(world);
+      rebuildLineageAndTrails(world);
+    } else if (world.tick !== lastOverlaySyncTick) {
+      rebuildLineageAndTrails(world);
     }
 
     const camX = wrappedDelta(anchorX, pose.x, WORLD_WIDTH) * TILE_WORLD_SCALE;
@@ -1250,7 +1465,7 @@ export function createPossessionViewer(
     // Throttle DOM HUD updates to ~15 Hz so 60 fps WebGL stays silky smooth.
     if (now - lastHudEmit >= 66) {
       lastHudEmit = now;
-      callbacks.onHudUpdate(hud);
+      callbacks.onHudUpdate(buildHudFrame(hud));
     }
   });
 
@@ -1261,43 +1476,53 @@ export function createPossessionViewer(
     switchAgent(agentId) {
       if (controller.switchAgent(agentId)) {
         diveProgress = 0.45;
+        audio.playDive();
         anchorX = Math.floor(controller.pose.x);
         anchorY = Math.floor(controller.pose.y);
         rebuildTerrainPatch(controller.activeSnapshot);
+        rebuildLineageAndTrails(controller.activeSnapshot);
       }
     },
     cycleAgent(delta) {
       controller.cycleAgent(delta);
       diveProgress = 0.5;
+      audio.playDive();
       anchorX = Math.floor(controller.pose.x);
       anchorY = Math.floor(controller.pose.y);
       rebuildTerrainPatch(controller.activeSnapshot);
+      rebuildLineageAndTrails(controller.activeSnapshot);
     },
     enterSandbox() {
       controller.enterSandbox();
-      callbacks.onHudUpdate(controller.step(0, input, true));
+      audio.unlock();
+      callbacks.onHudUpdate(buildHudFrame(controller.step(0, input, true)));
     },
     returnToLive() {
       controller.returnToLive();
       anchorX = Math.floor(controller.pose.x);
       anchorY = Math.floor(controller.pose.y);
       rebuildTerrainPatch(controller.activeSnapshot);
-      callbacks.onHudUpdate(controller.step(0, input, true));
+      rebuildLineageAndTrails(controller.activeSnapshot);
+      callbacks.onHudUpdate(buildHudFrame(controller.step(0, input, true)));
     },
     triggerAction(kind, speech) {
       if (kind === "scan") triggerScanPulse();
       const outcome = controller.triggerAction(kind, { speech });
-      callbacks.onHudUpdate(controller.step(0, input, true));
+      audio.playAction(kind, outcome.ok);
+      callbacks.onHudUpdate(buildHudFrame(controller.step(0, input, true)));
       return outcome;
     },
     triggerScanPulse,
     requestPointerLock() {
+      audio.unlock();
       if (!pointerLocked && renderer.domElement.requestPointerLock) {
         void renderer.domElement.requestPointerLock();
       }
     },
     possessLookTarget,
+    toggleMute,
     dispose() {
+      audio.dispose();
       renderer.setAnimationLoop(null);
       if (document.pointerLockElement === renderer.domElement) {
         document.exitPointerLock();
@@ -1313,7 +1538,11 @@ export function createPossessionViewer(
 
       for (const visual of botVisuals.values()) visual.labelTexture.dispose();
       scene.traverse((object) => {
-        if (object instanceof THREE.Mesh || object instanceof THREE.Points) {
+        if (
+          object instanceof THREE.Mesh ||
+          object instanceof THREE.Points ||
+          object instanceof THREE.LineSegments
+        ) {
           object.geometry.dispose();
           const mats = Array.isArray(object.material) ? object.material : [object.material];
           for (const mat of mats) mat.dispose();

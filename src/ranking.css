@@ -643,6 +643,22 @@ body {
   font-weight: 400;
 }
 
+.ranking-table .bot-jump-links {
+  margin-left: 6px;
+}
+
+.ranking-table .bot-jump-links a {
+  color: var(--aqua);
+  text-decoration: none;
+  font-size: 9px;
+  letter-spacing: 0.08em;
+}
+
+.ranking-table .bot-jump-links a:hover {
+  color: var(--acid);
+  text-decoration: underline;
+}
+
 .ranking-table .king {
   display: inline-flex;
   align-items: center;

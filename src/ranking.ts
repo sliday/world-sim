@@ -188,7 +188,7 @@ function renderState(): void {
 function renderSummary(report: HierarchyReport): void {
   const { metrics } = report;
   const nullModel = metrics.nullModel;
-  const artifacts = metrics.channels.artifacts;
+  const artifacts = metrics.channels?.artifacts;
   text("summary-links", metrics.deferenceEdges.toLocaleString());
   text(
     "summary-links-note",
@@ -218,16 +218,16 @@ function renderSummary(report: HierarchyReport): void {
   text("summary-reciprocity", percent(metrics.reciprocity));
   text(
     "summary-reciprocity-note",
-    metrics.directedPairs > 0
-      ? `${metrics.mutualPairs.toLocaleString()} / ${metrics.directedPairs.toLocaleString()} PAIRS MUTUAL`
+    (metrics.directedPairs ?? 0) > 0
+      ? `${(metrics.mutualPairs ?? 0).toLocaleString()} / ${(metrics.directedPairs ?? 0).toLocaleString()} PAIRS MUTUAL`
       : "NO LINKS YET",
   );
-  text("summary-artifacts", fixed(artifacts.prestigeGini));
+  text("summary-artifacts", fixed(artifacts?.prestigeGini));
   text(
     "summary-artifacts-note",
-    artifacts.nullModel
+    artifacts?.nullModel
       ? `CHANCE ≤ ${artifacts.nullModel.giniP95.toFixed(2)} · p = ${artifacts.nullModel.giniPValue.toFixed(2)} · RECIP ${percent(artifacts.reciprocity)}`
-      : `INSUFFICIENT DATA · ${artifacts.edges} LINKS`,
+      : `INSUFFICIENT DATA · ${artifacts?.edges ?? 0} LINKS`,
   );
 }
 
@@ -237,8 +237,8 @@ function verdictMarkup(report: HierarchyReport): string {
     return `<b>INSUFFICIENT DATA</b> ${escapeHtml(metrics.insufficient.concentration ?? "no concentration measure")}. The page will rank bots once the world produces enough links.`;
   }
   const nullModel = metrics.nullModel;
-  const artifacts = metrics.channels.artifacts;
-  const skills = metrics.channels.skills;
+  const artifacts = metrics.channels?.artifacts;
+  const skills = metrics.channels?.skills;
   const giniText = `Overall Prestige Gini is ${fixed(metrics.prestigeGini)} against item-authorship chance ≤ ${nullModel.giniP95.toFixed(2)} (p = ${nullModel.giniPValue.toFixed(2)}).`;
 
   let orderText: string;
@@ -263,10 +263,10 @@ function verdictMarkup(report: HierarchyReport): string {
     return `<b class="signal">CONCENTRATED BEYOND CHANCE</b> ${giniText} A few bots collect more deference than random work-unit authorship would produce. ${orderText}`;
   }
 
-  if (artifacts.nullModel?.exceedsChance) {
-    const skillNote = skills.nullModel
+  if (artifacts?.nullModel?.exceedsChance) {
+    const skillNote = skills?.nullModel
       ? `Learned skills (${percent(skills.weightShare)} of weight) sit within chance (Gini ${fixed(skills.prestigeGini)} vs ≤ ${skills.nullModel.giniP95.toFixed(2)}, p = ${skills.nullModel.giniPValue.toFixed(2)}, reciprocity ${percent(skills.reciprocity)}).`
-      : `Learned skills account for ${percent(skills.weightShare)} of weight.`;
+      : `Learned skills account for ${percent(skills?.weightShare)} of weight.`;
     const artTrans =
       artifacts.transitivity !== undefined && artifacts.nullModel.transitivityP95 !== undefined
         ? `, transitivity ${fixed(artifacts.transitivity)} vs ≤ ${artifacts.nullModel.transitivityP95.toFixed(2)}`
@@ -674,7 +674,7 @@ interface IAgentView {
 }
 
 function agentView(agent: RankedAgent, channel: ChannelFilter): IAgentView {
-  if (channel === "artifacts") {
+  if (channel === "artifacts" && agent.channelPrestige) {
     return {
       agent,
       prestige: agent.channelPrestige.artifacts,
@@ -682,7 +682,7 @@ function agentView(agent: RankedAgent, channel: ChannelFilter): IAgentView {
       weight: agent.channelPrestige.artifactsWeight,
     };
   }
-  if (channel === "skills") {
+  if (channel === "skills" && agent.channelPrestige) {
     return {
       agent,
       prestige: agent.channelPrestige.skills,
@@ -742,7 +742,12 @@ function channelCardMarkup(
 }
 
 function renderChannels(report: HierarchyReport): void {
-  const { artifacts, skills } = report.metrics.channels;
+  const channels = report.metrics.channels;
+  if (!channels) {
+    channelsHost.innerHTML = "";
+    return;
+  }
+  const { artifacts, skills } = channels;
   channelsHost.innerHTML = [
     channelCardMarkup(
       "PHYSICAL ARTIFACTS",
@@ -799,7 +804,9 @@ function whyMarkup(agent: RankedAgent, channel: ChannelFilter): string {
 }
 
 function madeMarkup(agent: RankedAgent): string {
-  const { artifacts, skills, skillUses, fossilArtifacts, fossilSkills } = agent.authored;
+  const { artifacts, skills, skillUses } = agent.authored;
+  const fossilArtifacts = agent.authored.fossilArtifacts ?? 0;
+  const fossilSkills = agent.authored.fossilSkills ?? 0;
   const artArchived = fossilArtifacts > 0 ? ` <small>+${fossilArtifacts} ARCHIVED</small>` : "";
   const skillArchived = fossilSkills > 0 ? ` <small>+${fossilSkills} ARCHIVED</small>` : "";
   return `${artifacts}${artArchived} <small>ARTIFACTS</small><br>${skills}${skillArchived} <small>SKILLS · ${skillUses} USES</small>`;
@@ -817,9 +824,10 @@ function rowMarkup(
     channel === "all"
       ? `<strong>${agent.received.deferrers}</strong> <small>BOTS · WEIGHT ${weight}</small>`
       : `<strong>${weight}</strong> <small>${channel.toUpperCase()} WEIGHT</small>`;
+  const encodedId = encodeURIComponent(agent.id);
   return `<tr class="${rank === undefined ? "unranked" : ""}">
     <td class="rank">${rank === undefined ? "—" : `#${rank}`}</td>
-    <td><div class="bot"><span class="portrait">${botPortraitSvg(`${report.seed}:${agent.id}`, false)}</span><span><strong>${escapeHtml(agent.name)}${rank === 1 ? `<em class="king"><i class="hn hn-crown-solid" aria-hidden="true"></i>KING</em>` : ""}</strong><small>${escapeHtml(agent.id)}</small></span></div></td>
+    <td><div class="bot"><span class="portrait">${botPortraitSvg(`${report.seed}:${agent.id}`, false)}</span><span><strong>${escapeHtml(agent.name)}${rank === 1 ? `<em class="king"><i class="hn hn-crown-solid" aria-hidden="true"></i>KING</em>` : ""}</strong><small>${escapeHtml(agent.id)} <span class="bot-jump-links"><a href="/?bot=${encodedId}" title="Locate ${escapeHtml(agent.name)} on orbital map">MAP</a> · <a href="/?possess=${encodedId}" title="Possess ${escapeHtml(agent.name)} in 3D visor">POSSESS</a></span></small></span></div></td>
     <td><div class="prestige"><strong>${prestige.toFixed(2)}</strong><span><i style="width: ${width}%"></i></span></div></td>
     <td>${deferrersCell}</td>
     <td class="why">${whyMarkup(agent, channel)}</td>
@@ -839,7 +847,7 @@ function renderTable(report: HierarchyReport): void {
 
   const { metrics } = report;
   const views = sortedViews(report, activeChannel);
-  const channelMetrics = activeChannel === "all" ? undefined : metrics.channels[activeChannel];
+  const channelMetrics = activeChannel === "all" ? undefined : metrics.channels?.[activeChannel];
   const floor = channelMetrics ? channelMetrics.prestigeFloor : metrics.prestigeFloor;
   const insufficientReason = channelMetrics
     ? channelMetrics.insufficient.concentration

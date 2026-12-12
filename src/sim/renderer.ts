@@ -17,6 +17,7 @@ import {
   wrappedTarget,
 } from "./motion";
 import { decodeOccupancyHeat, OCCUPANCY_LEVELS, OCCUPANCY_MODES } from "./occupancy";
+import { findArtifactLineagePairs, selectedAgentTetherTarget } from "./qol-helpers";
 import { currentMsPerTick } from "./tick-age";
 import type {
   Agent,
@@ -125,17 +126,45 @@ function wrappedDelta(from: number, to: number, size: number): number {
   return direct > 0 ? direct - size : direct + size;
 }
 
+/** Hover telemetry emitted from the 2D orbital canvas for micro-tooltips and coordinate HUD. */
+export interface IWorldHoverInfo {
+  tx: number;
+  ty: number;
+  tile: Tile;
+  screenX: number;
+  screenY: number;
+  agent?: Agent;
+  artifact?: Artifact;
+  station?: Station;
+}
+
+/** Optional interaction callbacks for the 2D orbital sketch. */
+export interface IWorldSketchCallbacks {
+  onAgentSelect?: (agentId: string | null) => void;
+  onAgentPossess?: (agentId: string) => void;
+  onHoverInfo?: (info: IWorldHoverInfo | null) => void;
+}
+
 export function createWorldSketch(
   host: HTMLElement,
   initial: PublicWorldSnapshot,
-  onAgentSelect?: (agentId: string | null) => void,
+  onAgentSelectOrCallbacks?: ((agentId: string | null) => void) | IWorldSketchCallbacks,
 ): {
   update: (snapshot: PublicWorldSnapshot) => void;
   selectAgent: (agentId: string | null) => void;
+  focusPoint: (x: number, y: number, zoom?: number) => void;
+  panBy: (dxPixels: number, dyPixels: number) => void;
+  zoomBy: (factor: number) => void;
+  resetZoom: () => void;
   setHeatView: (view: HeatView) => void;
+  setShowLineage: (show: boolean) => void;
   setPaused: (paused: boolean) => void;
   remove: () => void;
 } {
+  const callbacks: IWorldSketchCallbacks =
+    typeof onAgentSelectOrCallbacks === "function"
+      ? { onAgentSelect: onAgentSelectOrCallbacks }
+      : (onAgentSelectOrCallbacks ?? {});
   let world = initial;
   let glideMs = glideResponseMs(currentMsPerTick(initial.tickEpochs), 0);
   let lastTickAt: number | undefined;
@@ -143,8 +172,14 @@ export function createWorldSketch(
   let mapLayer: p5.Graphics | undefined;
   let paintedHeat: string | undefined;
   let heatView: HeatView = "faint";
+  let showLineage = true;
   let worldCanvas: HTMLCanvasElement | undefined;
   let selectedAgentId: string | null = null;
+  let hoveredArtifactId: string | null = null;
+  let focusBeacon: { x: number; y: number; untilMs: number } | null = null;
+  let pointerDownPos: { x: number; y: number } | null = null;
+  let dragDistance = 0;
+  let lastHoverEmit = 0;
   // While a full-page view covers the map, frames keep ticking but draw nothing.
   let paused = false;
   const visualAgentPositions = new Map<string, VisualAgentPosition>();
@@ -164,7 +199,52 @@ export function createWorldSketch(
       const canvas = p.createCanvas(host.clientWidth, host.clientHeight);
       canvas.parent(host);
       worldCanvas = canvas.elt as HTMLCanvasElement;
+      worldCanvas.addEventListener("pointerdown", (event) => {
+        pointerDownPos = { x: event.clientX, y: event.clientY };
+        dragDistance = 0;
+      });
+      worldCanvas.addEventListener("pointermove", (event) => {
+        if (pointerDownPos) {
+          dragDistance = Math.max(
+            dragDistance,
+            Math.hypot(event.clientX - pointerDownPos.x, event.clientY - pointerDownPos.y),
+          );
+        }
+        const now = performance.now();
+        if (paused || now - lastHoverEmit < 45) return;
+        lastHoverEmit = now;
+        const bounds = worldCanvas?.getBoundingClientRect();
+        if (!bounds) return;
+        const screenX = (event.clientX - bounds.left) * (p.width / bounds.width);
+        const screenY = (event.clientY - bounds.top) * (p.height / bounds.height);
+        const info = probeWorldPoint(
+          world,
+          camera,
+          visualAgentPositions,
+          screenX,
+          screenY,
+          p.width,
+          p.height,
+          event.clientX,
+          event.clientY,
+        );
+        hoveredArtifactId = info?.artifact?.id ?? null;
+        if (worldCanvas) {
+          worldCanvas.style.cursor =
+            info?.agent || info?.artifact || info?.station ? "pointer" : "grab";
+        }
+        callbacks.onHoverInfo?.(info);
+      });
+      worldCanvas.addEventListener("pointerleave", () => {
+        pointerDownPos = null;
+        hoveredArtifactId = null;
+        callbacks.onHoverInfo?.(null);
+      });
       worldCanvas.addEventListener("click", (event) => {
+        const dragged = dragDistance > 5;
+        pointerDownPos = null;
+        dragDistance = 0;
+        if (dragged) return;
         const bounds = worldCanvas?.getBoundingClientRect();
         if (!bounds) return;
         const screenX = (event.clientX - bounds.left) * (p.width / bounds.width);
@@ -178,8 +258,41 @@ export function createWorldSketch(
           p.width,
           p.height,
         );
-        selectedAgentId = agent?.id ?? null;
-        onAgentSelect?.(selectedAgentId);
+        if (agent) {
+          selectedAgentId = agent.id;
+          callbacks.onAgentSelect?.(selectedAgentId);
+          return;
+        }
+        const artifact = hitTestArtifact(world, camera, screenX, screenY, p.width, p.height);
+        if (artifact) {
+          focusBeacon = { x: artifact.x, y: artifact.y, untilMs: p.millis() + 3_200 };
+          camera.targetX += wrappedDelta(camera.targetX, artifact.x * CELL + CELL / 2, MAP_WIDTH);
+          camera.targetY += wrappedDelta(camera.targetY, artifact.y * CELL + CELL / 2, MAP_HEIGHT);
+          camera.manualUntil = p.millis() + 8_000;
+          return;
+        }
+        selectedAgentId = null;
+        callbacks.onAgentSelect?.(null);
+      });
+      worldCanvas.addEventListener("dblclick", (event) => {
+        const bounds = worldCanvas?.getBoundingClientRect();
+        if (!bounds) return;
+        const screenX = (event.clientX - bounds.left) * (p.width / bounds.width);
+        const screenY = (event.clientY - bounds.top) * (p.height / bounds.height);
+        const agent = hitTestAgent(
+          world,
+          camera,
+          visualAgentPositions,
+          screenX,
+          screenY,
+          p.width,
+          p.height,
+        );
+        if (agent) {
+          selectedAgentId = agent.id;
+          callbacks.onAgentSelect?.(agent.id);
+          callbacks.onAgentPossess?.(agent.id);
+        }
       });
       p.pixelDensity(Math.min(2, window.devicePixelRatio || 1));
       void p.noSmooth();
@@ -204,12 +317,22 @@ export function createWorldSketch(
       p.scale(camera.zoom);
       p.translate(-camera.x, -camera.y);
       drawInfiniteMap(p, mapLayer ?? terrainLayer, camera);
-      drawWorldEntities(p, world, camera, selectedAgentId, visualAgentPositions);
+      drawWorldEntities(
+        p,
+        world,
+        camera,
+        selectedAgentId,
+        visualAgentPositions,
+        showLineage,
+        hoveredArtifactId,
+        focusBeacon,
+      );
       p.pop();
       drawAtmosphere(p);
     };
 
     p.mouseDragged = () => {
+      if (paused) return;
       camera.x -= p.movedX / camera.zoom;
       camera.y -= p.movedY / camera.zoom;
       camera.targetX = camera.x;
@@ -221,9 +344,24 @@ export function createWorldSketch(
       // p5 installs this callback on the window. Only consume wheel input
       // that actually targets the world canvas; overlays such as About must
       // retain their native scrolling behavior.
-      if (event?.target !== worldCanvas) return true;
+      if (paused || event?.target !== worldCanvas) return true;
+      const bounds = worldCanvas?.getBoundingClientRect();
+      const oldZoom = camera.zoom;
       const scale = (event?.deltaY ?? 0) > 0 ? 0.91 : 1.1;
-      camera.zoom = p.constrain(camera.zoom * scale, 0.58, 2.15);
+      const newZoom = p.constrain(oldZoom * scale, 0.58, 2.15);
+      // Cursor-anchored zoom keeps the hovered planet point stationary under the pointer.
+      if (bounds && newZoom !== oldZoom) {
+        const mouseEvent = event as unknown as WheelEvent;
+        const offsetX = (mouseEvent.clientX - bounds.left) * (p.width / bounds.width) - p.width / 2;
+        const offsetY =
+          (mouseEvent.clientY - bounds.top) * (p.height / bounds.height) - p.height / 2;
+        const shiftFactor = 1 / oldZoom - 1 / newZoom;
+        camera.x += offsetX * shiftFactor;
+        camera.y += offsetY * shiftFactor;
+        camera.targetX = camera.x;
+        camera.targetY = camera.y;
+      }
+      camera.zoom = newZoom;
       camera.manualUntil = p.millis() + 8_000;
       return false;
     };
@@ -253,10 +391,33 @@ export function createWorldSketch(
     selectAgent(agentId) {
       selectedAgentId = agentId;
     },
+    focusPoint(x, y, zoom) {
+      camera.targetX += wrappedDelta(camera.targetX, x * CELL + CELL / 2, MAP_WIDTH);
+      camera.targetY += wrappedDelta(camera.targetY, y * CELL + CELL / 2, MAP_HEIGHT);
+      if (zoom !== undefined) camera.zoom = Math.max(0.58, Math.min(2.15, zoom));
+      camera.manualUntil = sketch.millis() + 10_000;
+      focusBeacon = { x, y, untilMs: sketch.millis() + 3_500 };
+    },
+    panBy(dxPixels, dyPixels) {
+      camera.targetX += dxPixels / camera.zoom;
+      camera.targetY += dyPixels / camera.zoom;
+      camera.manualUntil = sketch.millis() + 8_000;
+    },
+    zoomBy(factor) {
+      camera.zoom = Math.max(0.58, Math.min(2.15, camera.zoom * factor));
+      camera.manualUntil = sketch.millis() + 8_000;
+    },
+    resetZoom() {
+      camera.zoom = 1;
+      camera.manualUntil = sketch.millis() + 8_000;
+    },
     setHeatView(view) {
       if (view === heatView) return;
       heatView = view;
       if (mapLayer && terrainLayer) paintMapLayer(mapLayer, terrainLayer, world.heat, heatView);
+    },
+    setShowLineage(show) {
+      showLineage = show;
     },
     setPaused(next) {
       paused = next;
@@ -295,6 +456,105 @@ function hitTestAgent(
       closest = { agent, distance };
   }
   return closest?.agent;
+}
+
+function hitTestArtifact(
+  world: PublicWorldSnapshot,
+  camera: Camera,
+  screenX: number,
+  screenY: number,
+  viewportWidth: number,
+  viewportHeight: number,
+): Artifact | undefined {
+  const worldX = camera.x + (screenX - viewportWidth / 2) / camera.zoom;
+  const worldY = camera.y + (screenY - viewportHeight / 2) / camera.zoom;
+  const normalizedX = ((worldX % MAP_WIDTH) + MAP_WIDTH) % MAP_WIDTH;
+  const normalizedY = ((worldY % MAP_HEIGHT) + MAP_HEIGHT) % MAP_HEIGHT;
+  const hitRadius = 15 / camera.zoom;
+  let closest: { artifact: Artifact; distance: number } | undefined;
+  for (const artifact of world.artifacts) {
+    const x = artifact.x * CELL + CELL / 2;
+    const y = artifact.y * CELL + CELL / 2;
+    const distance = Math.hypot(
+      wrappedDelta(normalizedX, x, MAP_WIDTH),
+      wrappedDelta(normalizedY, y, MAP_HEIGHT),
+    );
+    if (distance <= hitRadius && (!closest || distance < closest.distance))
+      closest = { artifact, distance };
+  }
+  return closest?.artifact;
+}
+
+function hitTestStation(
+  world: PublicWorldSnapshot,
+  camera: Camera,
+  screenX: number,
+  screenY: number,
+  viewportWidth: number,
+  viewportHeight: number,
+): Station | undefined {
+  const worldX = camera.x + (screenX - viewportWidth / 2) / camera.zoom;
+  const worldY = camera.y + (screenY - viewportHeight / 2) / camera.zoom;
+  const normalizedX = ((worldX % MAP_WIDTH) + MAP_WIDTH) % MAP_WIDTH;
+  const normalizedY = ((worldY % MAP_HEIGHT) + MAP_HEIGHT) % MAP_HEIGHT;
+  const hitRadius = 15 / camera.zoom;
+  for (const station of world.stations) {
+    const x = station.x * CELL + CELL / 2;
+    const y = station.y * CELL + CELL / 2;
+    const distance = Math.hypot(
+      wrappedDelta(normalizedX, x, MAP_WIDTH),
+      wrappedDelta(normalizedY, y, MAP_HEIGHT),
+    );
+    if (distance <= hitRadius) return station;
+  }
+  return undefined;
+}
+
+function probeWorldPoint(
+  world: PublicWorldSnapshot,
+  camera: Camera,
+  visualAgentPositions: ReadonlyMap<string, VisualAgentPosition>,
+  screenX: number,
+  screenY: number,
+  viewportWidth: number,
+  viewportHeight: number,
+  clientX: number,
+  clientY: number,
+): IWorldHoverInfo | null {
+  const worldX = camera.x + (screenX - viewportWidth / 2) / camera.zoom;
+  const worldY = camera.y + (screenY - viewportHeight / 2) / camera.zoom;
+  const normalizedX = ((worldX % MAP_WIDTH) + MAP_WIDTH) % MAP_WIDTH;
+  const normalizedY = ((worldY % MAP_HEIGHT) + MAP_HEIGHT) % MAP_HEIGHT;
+  const tx = Math.floor(normalizedX / CELL) % WORLD_WIDTH;
+  const ty = Math.floor(normalizedY / CELL) % WORLD_HEIGHT;
+  const tile = world.terrain[ty * WORLD_WIDTH + tx];
+  if (!tile) return null;
+  const agent = hitTestAgent(
+    world,
+    camera,
+    visualAgentPositions,
+    screenX,
+    screenY,
+    viewportWidth,
+    viewportHeight,
+  );
+  const artifact = agent
+    ? undefined
+    : hitTestArtifact(world, camera, screenX, screenY, viewportWidth, viewportHeight);
+  const station =
+    agent || artifact
+      ? undefined
+      : hitTestStation(world, camera, screenX, screenY, viewportWidth, viewportHeight);
+  return {
+    tx,
+    ty,
+    tile,
+    screenX: clientX,
+    screenY: clientY,
+    ...(agent ? { agent } : {}),
+    ...(artifact ? { artifact } : {}),
+    ...(station ? { station } : {}),
+  };
 }
 
 function syncVisualAgentTargets(
@@ -606,7 +866,13 @@ function drawWorldEntities(
   camera: Camera,
   selectedAgentId: string | null,
   visualAgentPositions: ReadonlyMap<string, VisualAgentPosition>,
+  showLineage: boolean,
+  hoveredArtifactId: string | null,
+  focusBeacon: { x: number; y: number; untilMs: number } | null,
 ): void {
+  if (showLineage) {
+    drawArtifactLineages(p, world, camera, hoveredArtifactId);
+  }
   for (const station of world.stations)
     visibleCopies(p, station, camera, (x, y) => drawStation(p, station, x, y), STATION_REACH);
   for (const artifact of world.artifacts)
@@ -614,10 +880,13 @@ function drawWorldEntities(
       p,
       artifact,
       camera,
-      (x, y) => drawArtifact(p, artifact, x, y, world.tick),
+      (x, y) => drawArtifact(p, artifact, x, y, world.tick, artifact.id === hoveredArtifactId),
       ARTIFACT_REACH,
     );
   drawAgentTrails(p, world, camera, selectedAgentId, visualAgentPositions);
+  if (selectedAgentId) {
+    drawSelectedAgentTether(p, world, camera, selectedAgentId, visualAgentPositions);
+  }
   for (const agent of world.agents)
     visibleCopies(
       p,
@@ -643,6 +912,103 @@ function drawWorldEntities(
       EVENT_RING_REACH,
     );
   }
+  if (focusBeacon && p.millis() < focusBeacon.untilMs) {
+    const remaining = (focusBeacon.untilMs - p.millis()) / 3_500;
+    visibleCopies(
+      p,
+      focusBeacon,
+      camera,
+      (x, y) => {
+        const radius = 12 + ((p.frameCount * 1.4) % 34);
+        p.noFill();
+        p.stroke(125, 225, 219, Math.round(200 * remaining));
+        p.strokeWeight(1.4);
+        p.circle(x, y, radius);
+      },
+      EVENT_RING_REACH + 16,
+    );
+  }
+}
+
+/** Draw subtle parent -> child artifact lineage threads across the toroidal planet. */
+function drawArtifactLineages(
+  p: p5,
+  world: PublicWorldSnapshot,
+  camera: Camera,
+  hoveredArtifactId: string | null,
+): void {
+  const pairs = findArtifactLineagePairs(world.artifacts);
+  if (!pairs.length) return;
+  const ctx = p.drawingContext as CanvasRenderingContext2D;
+  p.noFill();
+  for (const { parent, child } of pairs) {
+    const highlighted =
+      hoveredArtifactId !== null &&
+      (parent.id === hoveredArtifactId || child.id === hoveredArtifactId);
+    const dx = wrappedDelta(parent.x, child.x, WORLD_WIDTH) * CELL;
+    const dy = wrappedDelta(parent.y, child.y, WORLD_HEIGHT) * CELL;
+    const span = Math.hypot(dx, dy);
+    if (span < 2 || span > MAP_WIDTH * 0.45) continue;
+    visibleCopies(
+      p,
+      parent,
+      camera,
+      (x, y) => {
+        const cx = x + dx * 0.5 - dy * 0.14;
+        const cy = y + dy * 0.5 + dx * 0.14;
+        ctx.save();
+        ctx.strokeStyle = highlighted ? "rgba(219, 244, 92, 0.85)" : "rgba(233, 149, 208, 0.24)";
+        ctx.lineWidth = highlighted ? 1.6 : 0.85;
+        ctx.setLineDash(highlighted ? [5, 3] : [3, 4]);
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.quadraticCurveTo(cx, cy, x + dx, y + dy);
+        ctx.stroke();
+        ctx.restore();
+      },
+      Math.max(Math.abs(dx), Math.abs(dy)) + 20,
+    );
+  }
+}
+
+/** Draw a delicate dotted intent vector from the selected bot to its active target. */
+function drawSelectedAgentTether(
+  p: p5,
+  world: PublicWorldSnapshot,
+  camera: Camera,
+  selectedAgentId: string,
+  visualAgentPositions: ReadonlyMap<string, VisualAgentPosition>,
+): void {
+  const agent = world.agents.find((candidate) => candidate.id === selectedAgentId);
+  if (!agent) return;
+  const target = selectedAgentTetherTarget(world, agent);
+  if (!target) return;
+  const visual = visualAgentPositions.get(agent.id) ?? agent;
+  const dx = wrappedDelta(visual.x, target.x, WORLD_WIDTH) * CELL;
+  const dy = wrappedDelta(visual.y, target.y, WORLD_HEIGHT) * CELL;
+  const ctx = p.drawingContext as CanvasRenderingContext2D;
+  visibleCopies(
+    p,
+    visual,
+    camera,
+    (x, y) => {
+      ctx.save();
+      ctx.strokeStyle =
+        target.kind === "station" ? "rgba(255, 210, 114, 0.62)" : "rgba(125, 225, 219, 0.62)";
+      ctx.lineWidth = 1.1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + dx, y + dy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(x + dx, y + dy, 9, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    },
+    Math.max(Math.abs(dx), Math.abs(dy)) + 16,
+  );
 }
 
 function drawAgentTrails(
@@ -774,10 +1140,23 @@ function drawStation(p: p5, station: Station, x: number, y: number): void {
   p.pop();
 }
 
-function drawArtifact(p: p5, artifact: Artifact, x: number, y: number, tick: number): void {
+function drawArtifact(
+  p: p5,
+  artifact: Artifact,
+  x: number,
+  y: number,
+  tick: number,
+  hovered = false,
+): void {
   const pulse = 0.8 + Math.sin((tick + artifact.builtAt) * 0.08) * 0.2;
   p.push();
   p.translate(Math.round(x), Math.round(y));
+  if (hovered) {
+    p.noFill();
+    p.stroke(219, 244, 92, 210);
+    p.strokeWeight(1.2);
+    p.circle(0, 0, 22);
+  }
   p.noStroke();
   p.fill(12, 24, 25, 115);
   p.quad(0, -9, 9, 0, 0, 9, -9, 0);

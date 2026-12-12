@@ -6,9 +6,9 @@ import "./style.css";
 import "./possession.css";
 import { WorldClient, type WorldClientStatus } from "./sim/client";
 import type { ManualActionKind } from "./sim/engine";
-import type { IPossessionViewer } from "./sim/possession-3d";
-import type { IPossessionHudState } from "./sim/possession-sandbox";
-import { createWorldSketch, heatLegend } from "./sim/renderer";
+import type { IPossessionViewer, IPossessionVisorFrame } from "./sim/possession-3d";
+import { parseDeepLinkParams, searchWorldEntities, type IQuickJumpResult } from "./sim/qol-helpers";
+import { createWorldSketch, heatLegend, type IWorldHoverInfo } from "./sim/renderer";
 import { formatTickAge } from "./sim/tick-age";
 import type {
   Agent,
@@ -91,7 +91,11 @@ app.innerHTML = `
     <section id="agent-inspector" class="agent-inspector glass-panel" aria-label="Selected agent stats" aria-hidden="true" tabindex="-1">
       <div class="agent-inspector-head">
         <div class="agent-identity"><div id="agent-portrait" class="agent-portrait" aria-hidden="true"></div><div><span>SELECTED AGENT</span><strong id="agent-inspector-name">—</strong><small id="agent-inspector-id">—</small></div></div>
-        <button id="agent-inspector-close" class="icon-button" type="button" aria-label="Close agent stats"><i class="hn hn-times"></i></button>
+        <div class="agent-inspector-nav">
+          <button id="agent-inspector-prev" class="agent-nav-btn" type="button" title="Previous bot ([)" aria-label="Previous bot">◀</button>
+          <button id="agent-inspector-next" class="agent-nav-btn" type="button" title="Next bot (])" aria-label="Next bot">▶</button>
+          <button id="agent-inspector-close" class="icon-button" type="button" aria-label="Close agent stats"><i class="hn hn-times"></i></button>
+        </div>
       </div>
       <div class="agent-possess-bar">
         <button id="agent-possess-button" class="agent-possess-btn" type="button"><i class="hn hn-eye"></i> POSSESS · SEE THROUGH EYES [P]</button>
@@ -112,8 +116,22 @@ app.innerHTML = `
       <div><span>SPATIAL ENTROPY</span><strong id="metric-entropy">—</strong></div>
     </section>
 
-    <div class="observer-hint"><i class="hn hn-eye"></i> TAP AN AGENT FOR STATS OR POSSESS [P] · DRAG TO ROAM · SCROLL TO ZOOM</div>
+    <div id="world-coord-readout" class="world-coord-readout" hidden></div>
+    <div id="world-hover-pill" class="world-hover-pill" hidden></div>
+    <div class="observer-hint"><i class="hn hn-eye"></i> TAP BOT · DBL-CLICK TO POSSESS · [/] SEARCH · [L] LINEAGE · [H] HEAT</div>
   </main>
+
+  <div id="quick-jump-backdrop" class="quick-jump-backdrop" hidden>
+    <div class="quick-jump-dialog" role="dialog" aria-modal="true" aria-label="Quick jump to bot, artifact, or station">
+      <div class="quick-jump-head">
+        <i class="hn hn-search"></i>
+        <input id="quick-jump-input" type="text" placeholder="Jump to bot (Ada, A014), artifact, or station (foundry)…" autocomplete="off" />
+        <small>ESC CLOSE</small>
+      </div>
+      <div id="quick-jump-list" class="quick-jump-list"></div>
+      <div class="quick-jump-foot">ENTER FOCUS · SHIFT+ENTER POSSESS BOT · ↑↓ SELECT</div>
+    </div>
+  </div>
 
   <section id="possession-overlay" class="possession-overlay" aria-label="First-person bot possession view" aria-hidden="true" inert>
     <div id="possession-stage" class="possession-stage"></div>
@@ -140,6 +158,7 @@ app.innerHTML = `
       <div class="possession-controls">
         <button id="possession-prev-bot" class="possession-btn" type="button" title="Previous bot ([)">◀</button>
         <button id="possession-next-bot" class="possession-btn" type="button" title="Next bot (])">▶</button>
+        <button id="possession-mute" class="possession-btn" type="button" title="Toggle ambient audio (M)">AUDIO ON</button>
         <button id="possession-toggle-mode" class="possession-btn primary" type="button">TAKE CONTROL</button>
         <button id="possession-lock-mouse" class="possession-btn" type="button">LOCK MOUSE</button>
         <button id="possession-exit" class="possession-btn danger" type="button">EXIT [ESC]</button>
@@ -160,6 +179,8 @@ app.innerHTML = `
       <div id="possession-speech-log" class="possession-speech-log"></div>
     </div>
 
+    <div id="possession-radar" class="possession-radar-wrap" aria-hidden="true"></div>
+
     <footer class="possession-bottom">
       <div class="possession-vitals">
         <div class="possession-vital-row"><span>ENERGY</span><strong id="possession-energy">—</strong></div>
@@ -170,6 +191,10 @@ app.innerHTML = `
       </div>
 
       <div class="possession-hotbar-wrap">
+        <form id="possession-speak-bar" class="possession-speak-bar" hidden>
+          <input id="possession-speak-input" type="text" maxlength="80" placeholder="Broadcast up to 9 words (leave empty for local report)…" autocomplete="off" />
+          <button class="possession-btn primary" type="submit">SEND</button>
+        </form>
         <div id="possession-hotbar" class="possession-hotbar">
           <button class="possession-action-btn" type="button" data-action="gather"><kbd>E</kbd> GATHER</button>
           <button class="possession-action-btn" type="button" data-action="build"><kbd>B</kbd> BUILD</button>
@@ -178,7 +203,7 @@ app.innerHTML = `
           <button class="possession-action-btn" type="button" data-action="speak"><kbd>T</kbd> SPEAK</button>
           <button class="possession-action-btn" type="button" data-action="scan"><kbd>H</kbd> SCAN</button>
         </div>
-        <div class="possession-hint">WASD MOVE (FORKS LOCAL SANDBOX) · DRAG OR DBL-CLICK TO LOOK · SHIFT SPRINT · SPACE HOP · [ ] SWITCH BOT · V BODY-HOP TARGET</div>
+        <div class="possession-hint">WASD MOVE (FORKS SANDBOX) · DRAG OR DBL-CLICK LOOK · CLICK/V BODY-HOP · M AUDIO · [ ] SWITCH BOT</div>
       </div>
 
       <div class="possession-inv">
@@ -292,8 +317,15 @@ const aboutButton = document.querySelector<HTMLButtonElement>("#about-button")!;
 const aboutClose = document.querySelector<HTMLButtonElement>("#about-close")!;
 const agentInspector = document.querySelector<HTMLElement>("#agent-inspector")!;
 const agentInspectorContent = document.querySelector<HTMLElement>("#agent-inspector-content")!;
+const agentInspectorPrev = document.querySelector<HTMLButtonElement>("#agent-inspector-prev")!;
+const agentInspectorNext = document.querySelector<HTMLButtonElement>("#agent-inspector-next")!;
 const agentPossessButton = document.querySelector<HTMLButtonElement>("#agent-possess-button")!;
 const possessTopButton = document.querySelector<HTMLButtonElement>("#possess-top-button")!;
+const worldCoordReadout = document.querySelector<HTMLElement>("#world-coord-readout")!;
+const worldHoverPill = document.querySelector<HTMLElement>("#world-hover-pill")!;
+const quickJumpBackdrop = document.querySelector<HTMLElement>("#quick-jump-backdrop")!;
+const quickJumpInput = document.querySelector<HTMLInputElement>("#quick-jump-input")!;
+const quickJumpList = document.querySelector<HTMLElement>("#quick-jump-list")!;
 const possessionOverlay = document.querySelector<HTMLElement>("#possession-overlay")!;
 const possessionStage = document.querySelector<HTMLElement>("#possession-stage")!;
 const possessionLoading = document.querySelector<HTMLElement>("#possession-loading")!;
@@ -304,6 +336,7 @@ const possessionName = document.querySelector<HTMLElement>("#possession-name")!;
 const possessionModePill = document.querySelector<HTMLElement>("#possession-mode-pill")!;
 const possessionSub = document.querySelector<HTMLElement>("#possession-sub")!;
 const possessionCompassTrack = document.querySelector<HTMLElement>("#possession-compass-track")!;
+const possessionMute = document.querySelector<HTMLButtonElement>("#possession-mute")!;
 const possessionToggleMode = document.querySelector<HTMLButtonElement>("#possession-toggle-mode")!;
 const possessionLockMouse = document.querySelector<HTMLButtonElement>("#possession-lock-mouse")!;
 const possessionExit = document.querySelector<HTMLButtonElement>("#possession-exit")!;
@@ -316,6 +349,9 @@ const possessionScanTitle = document.querySelector<HTMLElement>("#possession-sca
 const possessionScanDetail = document.querySelector<HTMLElement>("#possession-scan-detail")!;
 const possessionToast = document.querySelector<HTMLElement>("#possession-toast")!;
 const possessionSpeechLog = document.querySelector<HTMLElement>("#possession-speech-log")!;
+const possessionRadar = document.querySelector<HTMLElement>("#possession-radar")!;
+const possessionSpeakBar = document.querySelector<HTMLFormElement>("#possession-speak-bar")!;
+const possessionSpeakInput = document.querySelector<HTMLInputElement>("#possession-speak-input")!;
 const possessionEnergy = document.querySelector<HTMLElement>("#possession-energy")!;
 const possessionEnergyBar = document.querySelector<HTMLElement>("#possession-energy-bar")!;
 const possessionCuriosity = document.querySelector<HTMLElement>("#possession-curiosity")!;
@@ -328,6 +364,11 @@ let possessionLoadToken = 0;
 let possessionAgentId: string | null = null;
 let lastPossessionPortraitKey = "";
 let lastPossessionMode: "spectate" | "sandbox" | null = null;
+let showLineageOverlay = true;
+let quickJumpResults: IQuickJumpResult[] = [];
+let quickJumpIndex = 0;
+const pendingDeepLink = parseDeepLinkParams(location.search);
+let appliedDeepLink = false;
 let selectedAgentId: string | null = null;
 let latestSnapshot = client.snapshot;
 let latestClientStatus: WorldClientStatus = client.status;
@@ -344,7 +385,43 @@ let craftGraphDragging = false;
 let craftGraphPointer = { x: 0, y: 0 };
 let craftGraphHasFitted = false;
 const longMemory = new Map<string, AgentLongMemory>();
-const renderer = createWorldSketch(canvasHost, client.snapshot, selectAgent);
+function renderHoverInfo(info: IWorldHoverInfo | null): void {
+  if (!info || possessionOverlay.classList.contains("visible")) {
+    worldCoordReadout.hidden = true;
+    worldHoverPill.hidden = true;
+    return;
+  }
+  worldCoordReadout.hidden = false;
+  worldCoordReadout.textContent = `${info.tile.terrain.toUpperCase()} (${info.tx}, ${info.ty}) · RICH ${Math.round(info.tile.richness * 100)}% · MOIST ${Math.round(info.tile.moisture * 100)}% · CONTAM ${Math.round(info.tile.contamination * 100)}%`;
+
+  if (info.artifact) {
+    const a = info.artifact;
+    worldHoverPill.hidden = false;
+    worldHoverPill.innerHTML = `<strong>${escapeHtml(a.name)}</strong><small>${escapeHtml(a.material.toUpperCase())} · GEN ${a.generation} · ${Math.round(a.health * 100)}% HP · ${escapeHtml(a.controller.action.toUpperCase())}</small><small>BY ${escapeHtml(a.creatorId)} · ${a.adopters.length} ADOPTERS · ${a.uses} USES${a.validated ? " · VALIDATED" : ""}</small>`;
+  } else if (info.station) {
+    const s = info.station;
+    worldHoverPill.hidden = false;
+    worldHoverPill.innerHTML = `<strong>${escapeHtml(s.kind.toUpperCase())} STATION</strong><small>PROCESSING MONOLITH · (${s.x}, ${s.y})</small>`;
+  } else if (info.agent) {
+    const b = info.agent;
+    worldHoverPill.hidden = false;
+    worldHoverPill.innerHTML = `<strong>${escapeHtml(b.name)} · ${escapeHtml(b.id)}</strong><small>${escapeHtml(b.mode.toUpperCase())} · ${Math.round(b.energy * 100)}% ENERGY · DBL-CLICK TO POSSESS</small>`;
+  } else {
+    worldHoverPill.hidden = true;
+    return;
+  }
+  const pad = 16;
+  const x = Math.min(window.innerWidth - 280, Math.max(pad, info.screenX + 16));
+  const y = Math.min(window.innerHeight - 100, Math.max(pad, info.screenY - 12));
+  worldHoverPill.style.left = `${x}px`;
+  worldHoverPill.style.top = `${y}px`;
+}
+
+const renderer = createWorldSketch(canvasHost, client.snapshot, {
+  onAgentSelect: selectAgent,
+  onAgentPossess: (agentId) => void enterPossession(agentId),
+  onHoverInfo: renderHoverInfo,
+});
 const heatButton = document.querySelector<HTMLButtonElement>("#heat-button")!;
 const heatKey = document.querySelector<HTMLElement>("#heat-key")!;
 const heatViewStorageKey = "stigmergy:heat-view";
@@ -408,7 +485,7 @@ function eventMarkup(event: WorldEvent, newest: boolean, nowTick: number): strin
     creative: "hn-sparkles",
     prune: "hn-archive",
   };
-  return `<div class="event ${newest ? "newest" : ""}"><i class="hn ${icon[event.kind]}"></i><p>${escapeHtml(event.text)}<span>T${event.tick.toLocaleString()} · ${freshnessMarkup(nowTick, event.tick)}</span></p></div>`;
+  return `<div class="event ${newest ? "newest" : ""}" data-event-x="${event.x}" data-event-y="${event.y}" title="Click to fly camera to (${event.x}, ${event.y})"><i class="hn ${icon[event.kind]}"></i><p>${escapeHtml(event.text)}<span>T${event.tick.toLocaleString()} · ${freshnessMarkup(nowTick, event.tick)}</span></p></div>`;
 }
 
 function diaryMarkup(
@@ -816,7 +893,7 @@ function renderAgentInspector(snapshot: PublicWorldSnapshot): void {
     .reverse()
     .map((message) => {
       const speaker = snapshot.agents.find((candidate) => candidate.id === message.fromId);
-      return `<div><span>${escapeHtml(speaker?.name ?? message.fromId)}</span><p>“${escapeHtml(message.text)}”</p><small>T${message.tick}</small></div>`;
+      return `<div><span><button type="button" class="agent-link-btn" data-jump-bot="${escapeHtml(message.fromId)}">${escapeHtml(speaker?.name ?? message.fromId)}</button></span><p>“${escapeHtml(message.text)}”</p><small>T${message.tick}</small></div>`;
     })
     .join("");
   const portrait = document.querySelector<HTMLElement>("#agent-portrait");
@@ -868,7 +945,7 @@ function renderAgentInspector(snapshot: PublicWorldSnapshot): void {
       <div><span>CONTACT RATE</span><strong>${agent.trajectory.observedTicks ? Math.round((agent.trajectory.artifactContactTicks / agent.trajectory.observedTicks) * 100) : 0}%</strong></div>
       <div><span>TRAIL WINDOW</span><strong>${agent.trail.length}</strong></div>
     </div>
-    <div class="inventory-label"><span>INVENTORY</span>${agent.forkedProgramId ? `<small>FORK: ${escapeHtml(agent.forkedProgramId)}</small>` : ""}</div>
+    <div class="inventory-label"><span>INVENTORY</span>${agent.forkedProgramId ? `<small>FORK: <button type="button" class="agent-link-btn" data-jump-artifact="${escapeHtml(agent.forkedProgramId)}">${escapeHtml(agent.forkedProgramId)}</button></small>` : ""}</div>
     <div class="agent-inventory">${inventoryMarkup(agent)}</div>
   `;
 }
@@ -890,6 +967,15 @@ function renderChrome(snapshot: PublicWorldSnapshot): void {
   latestSnapshot = snapshot;
   possessionViewer?.updateLiveSnapshot(snapshot);
   renderer.update(snapshot);
+  if (!appliedDeepLink && snapshot.agents.length > 0) {
+    appliedDeepLink = true;
+    if (pendingDeepLink.possessId) {
+      selectAgent(pendingDeepLink.possessId);
+      void enterPossession(pendingDeepLink.possessId);
+    } else if (pendingDeepLink.botId) {
+      selectAgent(pendingDeepLink.botId);
+    }
+  }
   renderAgentInspector(snapshot);
   if (
     craftTreePage.classList.contains("visible") &&
@@ -947,7 +1033,7 @@ const COMPASS_CARDINALS: ReadonlyArray<{ deg: number; label: string; major: bool
   { deg: 315, label: "NW", major: false },
 ];
 
-function renderPossessionHud(hud: IPossessionHudState): void {
+function renderPossessionHud(hud: IPossessionVisorFrame): void {
   possessionAgentId = hud.agent.id;
   const portraitKey = `${latestSnapshot.seed}:${hud.agent.id}`;
   if (portraitKey !== lastPossessionPortraitKey) {
@@ -956,6 +1042,8 @@ function renderPossessionHud(hud: IPossessionHudState): void {
   }
   possessionName.textContent = `${hud.agent.name} · ${hud.agent.id}`;
   possessionSub.textContent = `${hud.agent.mode.toUpperCase()} · T${hud.tick.toLocaleString()} · (${Math.floor(hud.pose.x)}, ${Math.floor(hud.pose.y)})`;
+  possessionMute.textContent = hud.muted ? "MUTED" : "AUDIO ON";
+  possessionMute.classList.toggle("primary", !hud.muted);
 
   if (lastPossessionMode !== hud.mode) {
     lastPossessionMode = hud.mode;
@@ -989,6 +1077,40 @@ function renderPossessionHud(hud: IPossessionHudState): void {
     );
   }
   possessionCompassTrack.innerHTML = compassParts.join("");
+
+  // Render circular heading-up mini-radar scope.
+  const r = 56;
+  const radarDots = hud.radarBlips
+    .map((blip) => {
+      const cx = (r + blip.rx * 46).toFixed(1);
+      const cy = (r + blip.ry * 46).toFixed(1);
+      if (blip.kind === "station") {
+        return `<rect x="${(Number(cx) - 3).toFixed(1)}" y="${(Number(cy) - 3).toFixed(1)}" width="6" height="6" fill="#7de1db"/>`;
+      }
+      if (blip.kind === "artifact") {
+        return `<circle cx="${cx}" cy="${cy}" r="2.8" fill="#ffd272"/>`;
+      }
+      return `<circle cx="${cx}" cy="${cy}" r="2.1" fill="#dbf45c" opacity="0.88"/>`;
+    })
+    .join("");
+  possessionRadar.innerHTML = `<svg viewBox="0 0 112 112"><circle cx="56" cy="56" r="46" fill="none" stroke="rgba(125,225,219,0.22)" stroke-width="1"/><circle cx="56" cy="56" r="24" fill="none" stroke="rgba(125,225,219,0.14)" stroke-width="1"/><path d="M56 56 L30 14 A48 48 0 0 1 82 14 Z" fill="rgba(219,244,92,0.08)"/>${radarDots}<polygon points="56,50 60,60 56,57 52,60" fill="#f2edcf"/></svg>`;
+
+  // Update physical-precondition readiness glow & hints on the action hotbar.
+  const readyMap: Record<string, { ok: boolean; hint: string }> = {
+    gather: { ok: hud.readiness.gather, hint: hud.readiness.gatherHint },
+    build: { ok: hud.readiness.build, hint: hud.readiness.buildHint },
+    inspect: { ok: hud.readiness.inspect, hint: hud.readiness.inspectHint },
+    repair: { ok: hud.readiness.repair, hint: hud.readiness.repairHint },
+    speak: { ok: hud.readiness.speak, hint: hud.readiness.speakHint },
+    scan: { ok: true, hint: "Pulse Analysis Visor across surrounding terrain" },
+  };
+  for (const btn of possessionHotbar.querySelectorAll<HTMLButtonElement>("button[data-action]")) {
+    const info = readyMap[btn.dataset.action ?? ""];
+    if (!info) continue;
+    btn.classList.toggle("ready", info.ok && btn.dataset.action !== "scan");
+    btn.classList.toggle("dim", !info.ok);
+    btn.title = info.hint;
+  }
 
   // Analysis visor target readout.
   const target = hud.scanTarget;
@@ -1036,6 +1158,64 @@ function renderPossessionHud(hud: IPossessionHudState): void {
     .join("");
 }
 
+function openSpeakPrompt(): void {
+  possessionSpeakBar.hidden = false;
+  possessionSpeakInput.value = "";
+  window.requestAnimationFrame(() => possessionSpeakInput.focus());
+}
+
+function closeSpeakPrompt(): void {
+  possessionSpeakBar.hidden = true;
+  possessionSpeakInput.blur();
+}
+
+function cycleSelectedAgent(delta: 1 | -1): void {
+  const agents = latestSnapshot.agents;
+  if (!agents.length) return;
+  const current = selectedAgentId
+    ? agents.findIndex((candidate) => candidate.id === selectedAgentId)
+    : -1;
+  const next = (current + delta + agents.length) % agents.length;
+  selectAgent(agents[next]!.id);
+}
+
+function renderQuickJumpList(): void {
+  quickJumpResults = searchWorldEntities(latestSnapshot, quickJumpInput.value, 12);
+  quickJumpIndex = Math.min(quickJumpIndex, Math.max(0, quickJumpResults.length - 1));
+  quickJumpList.innerHTML =
+    quickJumpResults
+      .map(
+        (item, index) =>
+          `<button type="button" class="quick-jump-row${index === quickJumpIndex ? " active" : ""}" data-jump-index="${index}"><span><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.subtitle)}</small></span><span class="quick-jump-kind">${item.kind.toUpperCase()}</span></button>`,
+      )
+      .join("") || '<div class="quick-jump-foot">NO MATCHING BOT, ARTIFACT, OR STATION</div>';
+}
+
+function openQuickJump(): void {
+  quickJumpBackdrop.hidden = false;
+  quickJumpInput.value = "";
+  quickJumpIndex = 0;
+  renderQuickJumpList();
+  window.requestAnimationFrame(() => quickJumpInput.focus());
+}
+
+function closeQuickJump(): void {
+  quickJumpBackdrop.hidden = true;
+  quickJumpInput.blur();
+}
+
+function executeQuickJump(item: IQuickJumpResult | undefined, possess = false): void {
+  if (!item) return;
+  closeQuickJump();
+  if (item.kind === "agent") {
+    selectAgent(item.id);
+    if (possess) void enterPossession(item.id);
+  } else {
+    selectAgent(null);
+    renderer.focusPoint(item.x, item.y, 1.35);
+  }
+}
+
 async function enterPossession(agentId: string): Promise<void> {
   const token = ++possessionLoadToken;
   showAbout(false, false);
@@ -1066,6 +1246,7 @@ async function enterPossession(agentId: string): Promise<void> {
         possessionLockMouse.textContent = locked ? "MOUSE LOCKED" : "LOCK MOUSE";
         possessionLockMouse.classList.toggle("primary", locked);
       },
+      onSpeakPrompt: openSpeakPrompt,
       onExitRequest: () => exitPossession(),
     });
     possessionLoading.hidden = true;
@@ -1232,6 +1413,35 @@ craftGraphViewport.addEventListener("keydown", (event) => {
 document
   .querySelector("#agent-inspector-close")
   ?.addEventListener("click", () => selectAgent(null));
+agentInspectorPrev.addEventListener("click", () => cycleSelectedAgent(-1));
+agentInspectorNext.addEventListener("click", () => cycleSelectedAgent(1));
+agentInspectorContent.addEventListener("click", (event) => {
+  const botLink = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-jump-bot]");
+  if (botLink?.dataset.jumpBot) {
+    selectAgent(botLink.dataset.jumpBot);
+    return;
+  }
+  const artLink = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-jump-artifact]");
+  if (artLink?.dataset.jumpArtifact) {
+    const target = latestSnapshot.artifacts.find(
+      (candidate) => candidate.id === artLink.dataset.jumpArtifact,
+    );
+    if (target) {
+      selectAgent(null);
+      renderer.focusPoint(target.x, target.y, 1.45);
+    }
+  }
+});
+eventList.addEventListener("click", (event) => {
+  const row = (event.target as HTMLElement).closest<HTMLElement>("[data-event-x][data-event-y]");
+  if (!row) return;
+  const x = Number(row.dataset.eventX);
+  const y = Number(row.dataset.eventY);
+  if (Number.isFinite(x) && Number.isFinite(y)) {
+    selectAgent(null);
+    renderer.focusPoint(x, y);
+  }
+});
 agentPossessButton.addEventListener("click", () => {
   if (selectedAgentId) void enterPossession(selectedAgentId);
 });
@@ -1239,9 +1449,19 @@ possessTopButton.addEventListener("click", () => {
   const targetId = selectedAgentId ?? latestSnapshot.agents[0]?.id;
   if (targetId) void enterPossession(targetId);
 });
-possessionExit.addEventListener("click", () => exitPossession());
+possessionExit.addEventListener("click", () => {
+  closeSpeakPrompt();
+  exitPossession();
+});
 possessionPrevBot.addEventListener("click", () => possessionViewer?.cycleAgent(-1));
 possessionNextBot.addEventListener("click", () => possessionViewer?.cycleAgent(1));
+possessionMute.addEventListener("click", () => {
+  const muted = possessionViewer?.toggleMute();
+  if (muted !== undefined) {
+    possessionMute.textContent = muted ? "MUTED" : "AUDIO ON";
+    possessionMute.classList.toggle("primary", !muted);
+  }
+});
 possessionLockMouse.addEventListener("click", () => possessionViewer?.requestPointerLock());
 possessionToggleMode.addEventListener("click", () => {
   if (!possessionViewer) return;
@@ -1251,25 +1471,130 @@ possessionToggleMode.addEventListener("click", () => {
 possessionHotbar.addEventListener("click", (event) => {
   const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-action]");
   if (!button || !possessionViewer) return;
-  possessionViewer.triggerAction(button.dataset.action as ManualActionKind);
+  const action = button.dataset.action as ManualActionKind;
+  if (action === "speak") openSpeakPrompt();
+  else possessionViewer.triggerAction(action);
+});
+possessionSpeakBar.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const message = possessionSpeakInput.value.trim();
+  closeSpeakPrompt();
+  possessionViewer?.triggerAction("speak", message || undefined);
+});
+possessionSpeakInput.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    closeSpeakPrompt();
+  }
+});
+quickJumpInput.addEventListener("input", () => {
+  quickJumpIndex = 0;
+  renderQuickJumpList();
+});
+quickJumpInput.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    closeQuickJump();
+  } else if (event.key === "ArrowDown") {
+    event.preventDefault();
+    quickJumpIndex = Math.min(Math.max(0, quickJumpResults.length - 1), quickJumpIndex + 1);
+    renderQuickJumpList();
+  } else if (event.key === "ArrowUp") {
+    event.preventDefault();
+    quickJumpIndex = Math.max(0, quickJumpIndex - 1);
+    renderQuickJumpList();
+  } else if (event.key === "Enter") {
+    event.preventDefault();
+    executeQuickJump(quickJumpResults[quickJumpIndex], event.shiftKey);
+  }
+});
+quickJumpList.addEventListener("click", (event) => {
+  const btn = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-jump-index]");
+  if (!btn) return;
+  executeQuickJump(quickJumpResults[Number(btn.dataset.jumpIndex)], event.shiftKey);
+});
+quickJumpBackdrop.addEventListener("click", (event) => {
+  if (event.target === quickJumpBackdrop) closeQuickJump();
 });
 window.addEventListener("popstate", syncPageFromLocation);
 window.addEventListener("keydown", (event) => {
   if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)
     return;
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+    if (!possessionOverlay.classList.contains("visible")) {
+      event.preventDefault();
+      openQuickJump();
+    }
+    return;
+  }
   if (possessionOverlay.classList.contains("visible")) {
     if (event.key === "Escape" && !possessionViewer) exitPossession();
     return;
   }
-  if (
-    (event.key === "p" || event.key === "P") &&
-    selectedAgentId &&
-    !aboutPage.classList.contains("visible") &&
-    !craftTreePage.classList.contains("visible")
-  ) {
-    event.preventDefault();
-    void enterPossession(selectedAgentId);
+  if (!quickJumpBackdrop.hidden) {
+    if (event.key === "Escape") closeQuickJump();
     return;
+  }
+  const overlayOpen =
+    aboutPage.classList.contains("visible") || craftTreePage.classList.contains("visible");
+  if (!overlayOpen) {
+    if (event.key === "/") {
+      event.preventDefault();
+      openQuickJump();
+      return;
+    }
+    if ((event.key === "p" || event.key === "P") && selectedAgentId) {
+      event.preventDefault();
+      void enterPossession(selectedAgentId);
+      return;
+    }
+    if (event.key === "[") {
+      event.preventDefault();
+      cycleSelectedAgent(-1);
+      return;
+    }
+    if (event.key === "]") {
+      event.preventDefault();
+      cycleSelectedAgent(1);
+      return;
+    }
+    if (event.key === "h" || event.key === "H") {
+      setHeatView(heatButton.getAttribute("aria-pressed") !== "true");
+      return;
+    }
+    if (event.key === "l" || event.key === "L") {
+      showLineageOverlay = !showLineageOverlay;
+      renderer.setShowLineage(showLineageOverlay);
+      return;
+    }
+    if (event.key === "+" || event.key === "=") {
+      renderer.zoomBy(1.14);
+      return;
+    }
+    if (event.key === "-") {
+      renderer.zoomBy(0.88);
+      return;
+    }
+    if (event.key === "0") {
+      renderer.resetZoom();
+      return;
+    }
+    if (event.key === "ArrowLeft" || event.key === "a" || event.key === "A") {
+      renderer.panBy(-80, 0);
+      return;
+    }
+    if (event.key === "ArrowRight" || event.key === "d" || event.key === "D") {
+      renderer.panBy(80, 0);
+      return;
+    }
+    if (event.key === "ArrowUp" || event.key === "w" || event.key === "W") {
+      renderer.panBy(0, -80);
+      return;
+    }
+    if (event.key === "ArrowDown" || event.key === "s" || event.key === "S") {
+      renderer.panBy(0, 80);
+      return;
+    }
   }
   if (event.key !== "Escape") return;
   if (selectedAgentId) selectAgent(null);

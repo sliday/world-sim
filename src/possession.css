@@ -556,6 +556,247 @@
   background: var(--acid);
 }
 
+.possession-action-btn.ready {
+  border-color: rgba(219, 244, 92, 0.72);
+  box-shadow: 0 0 12px rgba(219, 244, 92, 0.22);
+}
+
+.possession-action-btn.ready kbd {
+  background: var(--acid);
+}
+
+.possession-action-btn.dim {
+  opacity: 0.56;
+}
+
+.possession-speak-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--aqua);
+  background: rgba(8, 22, 24, 0.92);
+  backdrop-filter: blur(10px);
+}
+
+.possession-speak-bar input {
+  width: min(290px, 56vw);
+  padding: 5px 8px;
+  border: 1px solid rgba(242, 237, 207, 0.25);
+  color: var(--cream);
+  background: rgba(5, 14, 16, 0.9);
+  font-family: var(--font-data);
+  font-size: 11px;
+}
+
+.possession-radar-wrap {
+  position: absolute;
+  z-index: 4;
+  right: 18px;
+  bottom: 92px;
+  width: 112px;
+  height: 112px;
+  border: 1px solid rgba(125, 225, 219, 0.35);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(11, 31, 34, 0.84) 0%, rgba(5, 16, 18, 0.92) 100%);
+  box-shadow: 0 0 24px rgba(4, 13, 17, 0.45);
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.possession-radar-wrap svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* 2D Orbital QoL overlays: hover biome/entity micro-pill, clickable trace, inspector nav, quick-jump palette. */
+.world-hover-pill {
+  position: fixed;
+  z-index: 6;
+  max-width: 270px;
+  padding: 7px 10px;
+  border: 1px solid rgba(125, 225, 219, 0.38);
+  background: rgba(8, 22, 24, 0.9);
+  color: var(--cream);
+  font-size: 10px;
+  line-height: 1.4;
+  letter-spacing: 0.05em;
+  pointer-events: none;
+  backdrop-filter: blur(10px);
+}
+
+.world-hover-pill strong {
+  display: block;
+  color: var(--acid);
+  font-family: var(--font-display);
+  font-size: 11px;
+}
+
+.world-hover-pill small {
+  display: block;
+  color: rgba(242, 237, 207, 0.68);
+  font-size: 9px;
+}
+
+.world-coord-readout {
+  position: absolute;
+  z-index: 2;
+  bottom: 108px;
+  left: 22px;
+  padding: 5px 9px;
+  border: 1px solid rgba(242, 237, 207, 0.2);
+  background: rgba(8, 22, 24, 0.74);
+  color: rgba(242, 237, 207, 0.78);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  pointer-events: none;
+  backdrop-filter: blur(8px);
+}
+
+.event-list .event {
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.event-list .event:hover {
+  background: rgba(125, 225, 219, 0.09);
+}
+
+.agent-inspector-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.agent-nav-btn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid rgba(242, 237, 207, 0.22);
+  color: var(--cream);
+  background: rgba(12, 27, 28, 0.72);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.agent-nav-btn:hover {
+  border-color: var(--acid);
+  color: var(--acid);
+}
+
+.agent-link-btn {
+  padding: 0;
+  border: 0;
+  color: var(--aqua);
+  background: transparent;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.agent-link-btn:hover {
+  color: var(--acid);
+}
+
+.quick-jump-backdrop {
+  position: fixed;
+  z-index: 26;
+  inset: 0;
+  display: grid;
+  place-items: start center;
+  padding-top: min(14vh, 110px);
+  background: rgba(5, 14, 16, 0.62);
+  backdrop-filter: blur(6px);
+}
+
+.quick-jump-dialog {
+  width: min(520px, calc(100vw - 28px));
+  border: 1px solid rgba(219, 244, 92, 0.45);
+  background: rgba(9, 24, 26, 0.96);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55);
+}
+
+.quick-jump-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid rgba(242, 237, 207, 0.16);
+}
+
+.quick-jump-head input {
+  flex: 1;
+  border: 0;
+  outline: none;
+  color: var(--cream);
+  background: transparent;
+  font-family: var(--font-data);
+  font-size: 13px;
+}
+
+.quick-jump-head small {
+  color: rgba(242, 237, 207, 0.5);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+}
+
+.quick-jump-list {
+  max-height: 340px;
+  overflow: auto;
+}
+
+.quick-jump-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 0;
+  border-bottom: 1px solid rgba(242, 237, 207, 0.08);
+  color: var(--cream);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.quick-jump-row:hover,
+.quick-jump-row.active {
+  background: rgba(219, 244, 92, 0.12);
+}
+
+.quick-jump-row strong {
+  display: block;
+  color: var(--acid);
+  font-family: var(--font-display);
+  font-size: 11px;
+}
+
+.quick-jump-row small {
+  display: block;
+  margin-top: 2px;
+  color: rgba(242, 237, 207, 0.65);
+  font-size: 10px;
+}
+
+.quick-jump-kind {
+  padding: 2px 6px;
+  border: 1px solid rgba(125, 225, 219, 0.35);
+  color: var(--aqua);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+}
+
+.quick-jump-foot {
+  padding: 7px 12px;
+  color: rgba(242, 237, 207, 0.52);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+}
+
 .possession-hint {
   padding: 3px 10px;
   background: rgba(8, 22, 24, 0.65);
