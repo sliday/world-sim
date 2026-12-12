@@ -404,6 +404,8 @@ export interface WorldState {
     lastModel?: string;
     lastError?: string;
     decisionBlockedUntil?: number;
+    /** The Clef decision model the current decision cooldown applies to. */
+    decisionModel?: string;
     generationBlockedUntil?: number;
     /** The text model the current generation cooldown applies to. */
     generationModel?: string;

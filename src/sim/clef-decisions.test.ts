@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { decisionRequest, requestClefDirective } from "./clef-decisions";
+import {
+  CLEF_FLASH_MODEL,
+  CLEF_MODEL,
+  compactClefState,
+  decisionRequest,
+  requestClefDirective,
+} from "./clef-decisions";
 import { createInitialWorld, decisionObservation } from "./engine";
 import { baseHarness, situationFeatures } from "./harness";
 import type { AgentHarness } from "./harness-types";
@@ -14,9 +20,9 @@ function observation() {
   return decisionObservation(world, world.agents[0]!);
 }
 
-function responseBody() {
+function responseBody(model = CLEF_MODEL) {
   return {
-    model: "cloudflare/clef-flash",
+    model,
     answers: {
       goal: {
         type: "choice",
@@ -54,7 +60,7 @@ describe("Clef agent decisions", () => {
       expect(new Headers(init.headers).get("Authorization")).toBe("Bearer existing-key");
       if (typeof init.body !== "string") throw new Error("Expected a JSON request body");
       const body = JSON.parse(init.body);
-      expect(body.model).toBe("cloudflare/clef-flash");
+      expect(body.model).toBe(CLEF_MODEL);
       expect(body.state.agent.id).toBe("A001");
       expect(body.questions.actionId).toBeUndefined();
       expect(Object.keys(body.questions.holdMacroturns.criteria)).toEqual(["1", "2", "4", "8"]);
@@ -68,10 +74,138 @@ describe("Clef agent decisions", () => {
       controllerAction: "remediate",
       actionId: "forage",
       source: "openrouter",
-      model: "cloudflare/clef-flash",
+      model: CLEF_MODEL,
       holdMacroturns: 4,
     });
     expect(result.cost).toBe(0.00002);
+  });
+
+  it("resolves forced emergency, creative, and commitment decisions locally with zero network calls", async () => {
+    const fetch = vi.fn(async () => Response.json(responseBody()));
+    vi.stubGlobal("fetch", fetch);
+
+    const world = createInitialWorld(42);
+    const agent = world.agents[0]!;
+    agent.energy = 0.4;
+    agent.inventory.water = 1.4;
+    const emergency = await requestClefDirective("key", decisionObservation(world, agent));
+    expect(emergency.cost).toBe(0);
+    expect(emergency.model).toBe(CLEF_MODEL);
+    expect(emergency.directive).toMatchObject({
+      goal: "gather",
+      targetMaterial: "water",
+      actionId: "forage",
+      holdMacroturns: 1,
+    });
+
+    agent.energy = 0.9;
+    agent.inventory.water = 3;
+    const creative = await requestClefDirective("key", {
+      ...decisionObservation(world, agent),
+      creativeSessionEligible: true,
+    });
+    expect(creative.cost).toBe(0);
+    expect(creative.directive).toMatchObject({
+      goal: "create",
+      actionId: "creative-session",
+      holdMacroturns: 4,
+    });
+
+    world.actionLibrary.push(
+      {
+        id: "recipe-a",
+        name: "Recipe A",
+        icon: "◇",
+        algorithm: "Combine fungus and cellulose.",
+        program: ["gather-local", "roam"],
+        recipe: ["fungus", "cellulose"],
+        authorId: "A002",
+        createdTick: 0,
+        uses: 0,
+      },
+      {
+        id: "recipe-b",
+        name: "Recipe B",
+        icon: "✦",
+        algorithm: "Combine mineral and chitin.",
+        program: ["scan-local", "roam"],
+        recipe: ["mineral", "chitin"],
+        authorId: "A003",
+        createdTick: 0,
+        uses: 0,
+      },
+    );
+    agent.craftingTarget = {
+      mode: "craft",
+      actionName: "Woven filter",
+      ingredients: ["fungus", "cellulose"],
+      purpose: "Filter local contamination",
+      startedTick: 0,
+    };
+    const commitment = await requestClefDirective("key", decisionObservation(world, agent));
+    expect(commitment.cost).toBe(0);
+    expect(commitment.directive).toMatchObject({
+      goal: "craft",
+      targetMaterial: "fungus",
+      actionId: "craft",
+      holdMacroturns: 8,
+    });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("compacts wire state by dropping boilerplate and ancient chatter from longTermMemory", () => {
+    const world = createInitialWorld(42);
+    const agent = world.agents[0]!;
+    const bloatedSummary = [
+      "# COMPACTED LONG-TERM MEMORY",
+      ...Array.from(
+        { length: 200 },
+        (_, index) => `- T${600000 + index * 40} Heard A029: “Ground plain here keep searching.”`,
+      ),
+      "T2704400–T3348800: 3651 memories compressed into 3651 runs (craft 14, build 3).",
+    ].join("\n");
+    const compact = compactClefState({
+      ...decisionObservation(world, agent),
+      scheduledDecisionTick: 123,
+      nullclawPolicy: "detailed",
+      longTermMemory: {
+        estimatedTokens: 208_737,
+        compactions: 12,
+        compactedSummary: bloatedSummary,
+        recentLog: [
+          {
+            seq: 99,
+            tick: 4384390,
+            kind: "decision",
+            content: "Chose build: mineral",
+            tokens: 10,
+            firstTick: 4384390,
+            lastTick: 4384390,
+            repeatCount: 1,
+          },
+        ],
+      },
+    });
+    expect(compact.operatingFiles).toBeUndefined();
+    expect(compact.availableActions).toBeUndefined();
+    expect(compact.craftableActions).toBeUndefined();
+    expect(compact.availableMechanisms).toBeUndefined();
+    expect(compact.tick).toBeUndefined();
+    expect(compact.nullclawPolicy).toBeUndefined();
+    const serialized = JSON.stringify(compact);
+    expect(serialized).not.toContain("Ground plain here keep searching");
+    expect(serialized).toContain("3651 memories compressed");
+    expect(serialized.length).toBeLessThan(1_200);
+  });
+
+  it("supports an explicit model override on requestClefDirective", async () => {
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      expect(body.model).toBe(CLEF_FLASH_MODEL);
+      return Response.json(responseBody(CLEF_FLASH_MODEL));
+    });
+    const result = await requestClefDirective("key", observation(), undefined, CLEF_FLASH_MODEL);
+    expect(result.model).toBe(CLEF_FLASH_MODEL);
   });
 
   it.each(["full-culture", "no-communication", "no-explicit-culture"] as const)(
@@ -421,7 +555,7 @@ describe("Clef agent decisions under a harness", () => {
           ];
         }),
       );
-      return Response.json({ model: "cloudflare/clef-flash", answers, usage: { cost: 0.00002 } });
+      return Response.json({ model: CLEF_MODEL, answers, usage: { cost: 0.00002 } });
     };
   }
 

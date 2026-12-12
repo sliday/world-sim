@@ -18,20 +18,27 @@ import {
   publicSnapshot,
   recordFailedDecision,
 } from "../src/sim/engine";
+import { validateActionProposal } from "../src/sim/action-sandbox";
 import {
-  assignableActionIcons,
-  modelActionPrimitives,
-  validateActionProposal,
-} from "../src/sim/action-sandbox";
-import {
-  AGENT_MEMORY_CONTEXT_TOKENS,
   AGENT_MEMORY_TOKEN_CAP,
   collapseRepeatedMemory,
   compactMemoryLog,
   estimateMemoryTokens,
+  formatMemoryContext,
   memoryRunKey,
+  scrubMemorySummary,
   type DurableMemoryEntry,
+  type ICompactMemoryContext,
 } from "../src/sim/memory-log";
+import {
+  buildArtifactSpecRequestBody,
+  buildCreativeSessionRequestBody,
+  compactWorldDiaryEvidence,
+  creativeDuplicateStats,
+  parseBuildSpecReply,
+  parseCreativeSessionReply,
+  planDirectiveTextGeneration,
+} from "../src/sim/generation-prompts";
 import {
   nextWorldDiaryTick,
   normalizeWorldDiaryLines,
@@ -79,12 +86,7 @@ import type {
 } from "../src/sim/harness-types";
 import type {
   Agent,
-  AgentActionProposal,
   AgentDirective,
-  ArtifactSpecification,
-  ControllerAction,
-  CreativeSessionProposal,
-  MaterialKind,
   WorldDiaryEntry,
   WorldEvent,
   WorldState,
@@ -99,6 +101,8 @@ interface Env {
   MAX_LLM_CALLS_PER_DAY: string;
   WORLD_SEED: string;
   ALARM_INTERVAL_MS: string;
+  CLEF_MODEL?: string;
+  HARNESS_CLEF_MODEL?: string;
   HARNESS_LEARNING?: string;
   HARNESS_K?: string;
   HARNESS_MODE?: string;
@@ -290,93 +294,6 @@ const responseHeaders = {
   "cache-control": "no-store",
 };
 
-const agentDirectiveResponseFormat = {
-  type: "json_schema",
-  json_schema: {
-    name: "agent_directive",
-    strict: true,
-    schema: {
-      type: "object",
-      properties: {
-        goal: {
-          type: "string",
-          enum: ["explore", "gather", "build", "inspect", "maintain", "craft", "create"],
-        },
-        targetMaterial: {
-          type: "string",
-          enum: ["water", "fungus", "mineral", "cellulose", "chitin"],
-        },
-        controllerAction: {
-          type: "string",
-          enum: ["collect-water", "remediate", "heal", "grow", "signal"],
-        },
-        note: { type: "string", maxLength: 120 },
-        actionId: { type: "string", maxLength: 32 },
-        icon: { type: "string", enum: assignableActionIcons },
-        craftActionId: { type: "string", maxLength: 32 },
-        artifactSpecification: {
-          type: ["object", "null"],
-          properties: {
-            name: { type: "string", minLength: 2, maxLength: 40 },
-            claimedFunction: { type: "string", minLength: 8, maxLength: 140 },
-            architecture: { type: "string", minLength: 8, maxLength: 140 },
-            bioInspiration: { type: "string", minLength: 3, maxLength: 100 },
-            predictedEffects: { type: "string", minLength: 8, maxLength: 140 },
-          },
-          required: [
-            "name",
-            "claimedFunction",
-            "architecture",
-            "bioInspiration",
-            "predictedEffects",
-          ],
-          additionalProperties: false,
-        },
-        creativeSession: {
-          type: ["object", "null"],
-          properties: {
-            name: { type: "string", minLength: 2, maxLength: 32 },
-            icon: { type: "string", enum: assignableActionIcons },
-            algorithm: { type: "string", minLength: 12, maxLength: 180 },
-            program: {
-              type: "array",
-              items: { type: "string", enum: modelActionPrimitives },
-              minItems: 2,
-              maxItems: 4,
-            },
-            ingredients: {
-              type: "array",
-              items: {
-                type: "string",
-                enum: ["water", "fungus", "mineral", "cellulose", "chitin"],
-              },
-              minItems: 2,
-              maxItems: 2,
-            },
-            purpose: { type: "string", minLength: 8, maxLength: 120 },
-          },
-          required: ["name", "icon", "algorithm", "program", "ingredients", "purpose"],
-          additionalProperties: false,
-        },
-        speech: { type: "string", maxLength: 80 },
-      },
-      required: [
-        "goal",
-        "targetMaterial",
-        "controllerAction",
-        "note",
-        "actionId",
-        "icon",
-        "craftActionId",
-        "artifactSpecification",
-        "creativeSession",
-        "speech",
-      ],
-      additionalProperties: false,
-    },
-  },
-} as const;
-
 const worldDiaryResponseFormat = {
   type: "json_schema",
   json_schema: {
@@ -510,6 +427,28 @@ export class WorldRoom extends DurableObject<Env> {
              last_tick = COALESCE(last_tick, tick),
              repeat_count = MAX(1, repeat_count)`,
       );
+      // One-time idempotent hygiene pass: strip legacy Heard/Said chatter from stored
+      // compacted summaries so SQLite storage and each agent's 250k token budget stay clean.
+      const summaryRows = ctx.storage.sql
+        .exec<{
+          [key: string]: SqlStorageValue;
+          agentId: string;
+          summary: string;
+          tokens: number;
+        }>("SELECT agent_id AS agentId, summary, tokens FROM agent_memory_summaries")
+        .toArray();
+      for (const row of summaryRows) {
+        const cleaned = scrubMemorySummary(row.summary);
+        const cleanedTokens = cleaned ? estimateMemoryTokens(cleaned) : 0;
+        if (cleaned !== row.summary || cleanedTokens !== row.tokens) {
+          ctx.storage.sql.exec(
+            "UPDATE agent_memory_summaries SET summary = ?, tokens = ? WHERE agent_id = ?",
+            cleaned,
+            cleanedTokens,
+            row.agentId,
+          );
+        }
+      }
     });
   }
 
@@ -659,16 +598,17 @@ export class WorldRoom extends DurableObject<Env> {
     }
   }
 
-  private modelMemoryContext(agentId: string): Record<string, unknown> {
-    const memory = this.readAgentMemory(agentId, 6);
-    const maxChars = AGENT_MEMORY_CONTEXT_TOKENS * 3;
-    const recentChars = memory.recent.reduce((total, entry) => total + entry.content.length, 0);
-    return {
-      estimatedTokens: memory.estimatedTokens,
-      compactions: memory.compactions,
-      compactedSummary: memory.summary.slice(-Math.max(0, maxChars - recentChars)),
-      recentLog: memory.recent,
-    };
+  private clefModel(): string {
+    return this.env.CLEF_MODEL?.trim() || CLEF_MODEL;
+  }
+
+  private harnessClefModel(): string {
+    return this.env.HARNESS_CLEF_MODEL?.trim() || this.clefModel();
+  }
+
+  private modelMemoryContext(agentId: string): ICompactMemoryContext {
+    const memory = this.readAgentMemory(agentId, 4);
+    return formatMemoryContext(memory.summary, memory.recent);
   }
 
   async agentMemory(agentId: string): Promise<AgentMemoryView | undefined> {
@@ -778,7 +718,12 @@ export class WorldRoom extends DurableObject<Env> {
       this.world.tick,
       positiveInteger(this.env.ALARM_INTERVAL_MS, 1_000, 60_000),
     );
-    // A cooldown belongs to the text model that triggered it; a new model starts unblocked.
+    // Cooldowns belong to the model that triggered them; switching models starts unblocked.
+    const activeClefModel = this.clefModel();
+    if (this.world.llm.decisionModel !== activeClefModel) {
+      delete this.world.llm.decisionBlockedUntil;
+      this.world.llm.decisionModel = activeClefModel;
+    }
     if (this.world.llm.generationModel !== TEXT_GENERATION_MODEL) {
       delete this.world.llm.generationBlockedUntil;
       this.world.llm.generationModel = TEXT_GENERATION_MODEL;
@@ -797,7 +742,7 @@ export class WorldRoom extends DurableObject<Env> {
   }
 
   private publicSnapshot(world: WorldState): ReturnType<typeof publicSnapshot> {
-    const snapshot = publicSnapshot(world, openRouterEnabled(this.env), CLEF_MODEL);
+    const snapshot = publicSnapshot(world, openRouterEnabled(this.env), this.clefModel());
     snapshot.diary = this.readWorldDiary(12);
     // /api/harness serves harnesses; the per-tick broadcast keeps its size.
     for (const agent of snapshot.agents) delete agent.harness;
@@ -824,10 +769,11 @@ export class WorldRoom extends DurableObject<Env> {
       agents: world.agents.length,
       artifacts: world.artifacts.length,
       llm: openRouterEnabled(this.env) ? "openrouter-assisted" : "deterministic",
-      model: CLEF_MODEL,
+      model: this.clefModel(),
+      harnessModel: this.harnessClefModel(),
       generationModel: TEXT_GENERATION_MODEL,
       fallbackModel: null,
-      modelRoute: [CLEF_MODEL],
+      modelRoute: [this.clefModel()],
       lastModel: world.llm.lastModel,
       calls: world.llm.totalCalls,
       callsToday: world.llm.callsToday,
@@ -845,6 +791,7 @@ export class WorldRoom extends DurableObject<Env> {
         skillForgettingWindowTicks: SKILL_FORGETTING_WINDOW_TICKS,
       },
       activeCraftingCommitments: world.agents.filter((agent) => agent.craftingTarget).length,
+      creativeSessions: creativeDuplicateStats(world.agents, world.actionLibrary),
       completedCrafts: world.agents.reduce((total, agent) => total + agent.crafts, 0),
       meanCuriosity:
         world.agents.reduce((total, agent) => total + agent.curiosity, 0) / world.agents.length,
@@ -1076,7 +1023,7 @@ export class WorldRoom extends DurableObject<Env> {
     // retryable error ends the round, so the cap, a cooldown, the deadline, or a quota error
     // aborts it at once. A quota error leaves the cooldown to the routine fallback: if that
     // call succeeds, the round's error never pauses world time.
-    const clef: ClefClient = {
+    const makeRoundClient = (model: string): ClefClient => ({
       decide: async (requestState, questions) => {
         // A call may not outlive the deadline, so a round holds the tick at most about 30 s.
         const remainingMs = deadline - Date.now();
@@ -1097,6 +1044,7 @@ export class WorldRoom extends DurableObject<Env> {
             this.env.OPENROUTER_API_KEY!,
             fetch,
             Math.min(12_000, remainingMs),
+            model,
           );
           const response = await transport.decide(requestState, questions);
           world.llm.totalCost += response.cost;
@@ -1108,7 +1056,11 @@ export class WorldRoom extends DurableObject<Env> {
           throw error;
         }
       },
-    };
+    });
+    const decisionModel = this.clefModel();
+    const stageModel = this.harnessClefModel();
+    const clef = makeRoundClient(stageModel);
+    const decisionClef = stageModel === decisionModel ? clef : makeRoundClient(decisionModel);
     let cue = "";
     try {
       const wired = createRoundDeps({
@@ -1116,6 +1068,8 @@ export class WorldRoom extends DurableObject<Env> {
         agentId,
         decisionTick,
         clef,
+        decisionClef,
+        model: decisionModel,
         observation: state,
         library: this.readHarnessLibrary(world.interactionCondition),
       });
@@ -1346,11 +1300,14 @@ export class WorldRoom extends DurableObject<Env> {
         const base = decisionObservation(world, agent);
         const observation = {
           ...base,
-          // A create goal needs text generation; while it is on cooldown, Clef must not be
-          // forced into a goal whose decision would be discarded.
+          // A create goal needs text generation and NullClaw facilitate_extension approval;
+          // gate on cooldown, known-action cap (< 24), and evidence (> 0) so doomed proposals
+          // never force Clef or burn a wasted DeepSeek call.
           creativeSessionEligible:
             base.creativeSessionEligible === true &&
-            (world.llm.generationBlockedUntil ?? 0) <= Date.now(),
+            (world.llm.generationBlockedUntil ?? 0) <= Date.now() &&
+            agent.knownActionIds.length < 24 &&
+            agent.discoveries + agent.artifactsTouched > 0,
           scheduledDecisionTick: candidateTick,
           longTermMemory: this.modelMemoryContext(agent.id),
         };
@@ -1382,14 +1339,14 @@ export class WorldRoom extends DurableObject<Env> {
                 world,
                 agent.id,
                 candidateTick,
-                { ...JSON.parse(serialized), nullclawPolicy: policyLabel },
+                { ...observation, nullclawPolicy: policyLabel },
                 learning,
                 dailyLimit,
               )
             : undefined;
         const decided = round?.result && {
           directive: round.result.directive,
-          model: round.result.directive.model ?? CLEF_MODEL,
+          model: round.result.directive.model ?? this.clefModel(),
           cost: round.cost,
         };
         try {
@@ -1397,8 +1354,8 @@ export class WorldRoom extends DurableObject<Env> {
             agentId: agent.id,
             round,
             result: await this.requestDirective(
-              agent.id,
-              serialized,
+              agent,
+              observation,
               policyLabel,
               world,
               clefOptions,
@@ -1554,8 +1511,9 @@ export class WorldRoom extends DurableObject<Env> {
     const newActions = world.actionLibrary
       .filter((action) => !previousActionIds.has(action.id))
       .map(({ id, name, algorithm, program }) => ({ id, name, algorithm, program }));
-    const evidence = {
-      interval: { startTick: state.startTick, endTick: world.tick },
+    const evidence = compactWorldDiaryEvidence({
+      startTick: state.startTick,
+      endTick: world.tick,
       eventCounts: counts,
       recentEvents,
       newActions,
@@ -1570,7 +1528,7 @@ export class WorldRoom extends DurableObject<Env> {
         performance: Math.round(artifact.performance * 1_000) / 1_000,
         uses: artifact.uses,
       })),
-    };
+    });
 
     try {
       world.llm.callsToday += 1;
@@ -1689,29 +1647,35 @@ export class WorldRoom extends DurableObject<Env> {
   }
 
   private async requestDirective(
-    agentId: string,
-    observation: string,
+    agent: Agent,
+    observation: Record<string, unknown>,
     policy: string,
     world: WorldState,
     clefOptions?: ClefHarnessOptions,
     decided?: Awaited<ReturnType<typeof requestClefDirective>>,
   ): Promise<ModelDirectiveResult> {
-    const state = { ...JSON.parse(observation), nullclawPolicy: policy } as Record<string, unknown>;
+    const state = { ...observation, nullclawPolicy: policy } as Record<string, unknown>;
     const countRequest = () => {
       if (world.llm.callsToday >= positiveInteger(this.env.MAX_LLM_CALLS_PER_DAY, 21_600, 500_000))
         throw new ModelDecisionError("Daily model limit reached", false);
       world.llm.callsToday += 1;
       world.llm.totalCalls += 1;
     };
+    const activeClefModel = this.clefModel();
     let decision: Awaited<ReturnType<typeof requestClefDirective>>;
     if (decided) {
       // A Harness² round chose this directive and already counted and paid for its calls.
       decision = decided;
     } else {
-      // A harness can force every answer; then no request leaves the Worker and none counts.
-      if (Object.keys(prepareClefDecision(state, clefOptions).asked).length) countRequest();
+      // Forced decisions or strict harnesses can resolve every question locally at zero cost.
+      if (Object.keys(prepareClefDecision(state, clefOptions).asked).length > 0) countRequest();
       try {
-        decision = await requestClefDirective(this.env.OPENROUTER_API_KEY!, state, clefOptions);
+        decision = await requestClefDirective(
+          this.env.OPENROUTER_API_KEY!,
+          state,
+          clefOptions,
+          activeClefModel,
+        );
       } catch (error) {
         if (error instanceof ClefDecisionError) {
           if (error.status === 402 || error.status === 429)
@@ -1723,17 +1687,60 @@ export class WorldRoom extends DurableObject<Env> {
       world.llm.totalCost += decision.cost;
     }
     world.llm.lastModel = decision.model;
-    const needsGeneration =
-      decision.directive.goal === "build" ||
-      (decision.directive.goal === "create" && !state.craftingTarget);
-    if (!needsGeneration) return decision;
-    // Text only adds names and claims. Losing it must not discard the valid Clef choice:
-    // build proceeds without a specification and create falls back to exploring.
+
+    const mechanisms = mechanismsForCondition(world.interactionCondition);
+    const textPlan = planDirectiveTextGeneration({
+      agent,
+      world,
+      directive: decision.directive,
+      artifactSpecificationsEnabled: mechanisms.artifactSpecifications,
+      skillLibraryEnabled: mechanisms.skillLibrary,
+    });
+    if (textPlan.kind === "skip") return decision;
+    if (textPlan.kind === "reuse-build") {
+      return {
+        ...decision,
+        directive: {
+          ...decision.directive,
+          artifactSpecification: textPlan.specification,
+        },
+      };
+    }
+
+    // Text only adds names, specs, and creative proposals. Losing it must not discard the valid
+    // Clef choice or stall the world clock to re-bill Clef: build proceeds without a specification
+    // and create falls back to exploring.
     if ((world.llm.generationBlockedUntil ?? 0) > Date.now())
       return { ...decision, degraded: "text generation on cooldown" };
     if (world.llm.callsToday >= positiveInteger(this.env.MAX_LLM_CALLS_PER_DAY, 21_600, 500_000))
       return { ...decision, degraded: "daily model limit reached" };
     countRequest();
+
+    const memory = observation.longTermMemory as ICompactMemoryContext | undefined;
+    const recentMemory = memory?.recent ?? [];
+    const requestBody =
+      textPlan.kind === "build"
+        ? buildArtifactSpecRequestBody({
+            model: TEXT_GENERATION_MODEL,
+            agent,
+            directive: decision.directive,
+            localTerrain: String(observation.localTerrain ?? "plain"),
+            localMoisture: Number(observation.localMoisture ?? 0),
+            localContamination: Number(observation.localContamination ?? 0),
+            knownStations: (observation.knownStations as unknown[] | undefined) ?? [],
+            visibleArtifacts: (observation.visibleArtifacts as unknown[] | undefined) ?? [],
+            recentMemory,
+            communication: mechanisms.communication,
+          })
+        : buildCreativeSessionRequestBody({
+            model: TEXT_GENERATION_MODEL,
+            agent,
+            localTerrain: String(observation.localTerrain ?? "plain"),
+            actionLibrary: world.actionLibrary,
+            recentMemory,
+            communication: mechanisms.communication,
+          });
+
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 12_000);
     try {
@@ -1746,124 +1753,75 @@ export class WorldRoom extends DurableObject<Env> {
           "HTTP-Referer": "https://stigmergy-world.stas6236.workers.dev",
           "X-OpenRouter-Title": "Stigmergy World",
         },
-        body: JSON.stringify({
-          model: TEXT_GENERATION_MODEL,
-          // Reasoning tokens bill as output; these short JSON replies do not need them.
-          reasoning: { effort: "none" },
-          session_id: `stigmergy-${agentId}`,
-          messages: [
-            {
-              role: "system",
-              content:
-                "You are one initially identical embodied agent in a persistent material world. This is your fixed scheduled macroturn. The activity you choose now repeats cyclically until your next AI reassessment, after the chosen hold of 1 to 8 macroturns of 60 world ticks, or earlier if the simulator wakes you. SOUL.md is policy, USER.md names the beneficiary, and MEMORY.md is fallible experience. Choose an existing actionId from availableActions and one Unicode icon. Carried water is automatically consumed when energy is low. Gathering tidal water is an emergency refill, not the default: choose it when energy is below 0.55 and water inventory is below 1.5; once water inventory reaches 3, choose an underrepresented non-water material, build, inspect, maintain, explore, craft, or create. Never choose water merely because the local tile is wet. Building is physically processed: carried fungus must reach an assay, mineral a foundry, cellulose a weave station, and chitin a grind station before construction can succeed. A pending craftingTarget is a commitment: continue goal craft or create until its missing materials are gathered and the thing is built. MaterialPurposes explains why inventory is reserved. Use goal craft with craftActionId to learn one listed craftableAction. Outside the emergency-water condition, when creativeSessionEligible is true and energy is above 0.25, choose goal create: propose one genuinely new reusable action, two physical ingredients, and a concrete purpose. Otherwise return creativeSession as null. This is a Creative Session, not instant invention. The deterministic sandbox must gather and consume both ingredients before registering the action; failed or duplicate mixes do not satisfy curiosity. New programs may compose only listed bounded primitives and cannot create resources or declare outcomes. speech must exchange one useful observed fact in one 3-8 word sentence of basic caveman telegraphic English, like 'Water low here, seek tidal.' Never use two sentences. The deterministic sandbox executes one primitive per tick and the world decides consequences. note: max 12 words.",
-            },
-            {
-              role: "system",
-              content:
-                "When goal is build, artifactSpecification must contain an agent-authored name, concrete claimedFunction, physical architecture, biological inspiration, and predicted local effects. These claims do not determine function; the deterministic material test, installed controller, processing provenance, performance threshold, and behavioral novelty decide validation. For every non-build goal, return artifactSpecification as null.",
-            },
-            {
-              role: "user",
-              content: `NullClaw context policy: ${policy}. Local observation: ${observation}. Clef selected these fixed choices: ${JSON.stringify(decision.directive)}. Preserve these choices. Write the note, speech, and the requested artifact specification or creative session.`,
-            },
-          ],
-          response_format: agentDirectiveResponseFormat,
-          provider: { require_parameters: true },
-          max_tokens: 1024,
-          temperature: 0.72,
-        }),
+        body: JSON.stringify(requestBody),
       });
       let data: OpenRouterResponse;
       try {
         data = (await response.json()) as OpenRouterResponse;
       } catch {
-        if (response.status === 402 || response.status === 429) {
+        if (response.status === 402 || response.status === 429)
           world.llm.generationBlockedUntil = providerCooldown(response);
-          throw new ModelDecisionError(`OpenRouter HTTP ${response.status}`, false);
-        }
-        throw new ModelDecisionError("OpenRouter returned invalid response JSON", true);
+        return {
+          ...decision,
+          degraded:
+            response.status === 402 || response.status === 429
+              ? `OpenRouter HTTP ${response.status}`
+              : "OpenRouter returned invalid response JSON",
+        };
       }
       if (!response.ok) {
         if (response.status === 402 || response.status === 429)
           world.llm.generationBlockedUntil = providerCooldown(response, data.error?.message);
-        const retryable =
-          response.status === 408 ||
-          response.status === 409 ||
-          response.status === 425 ||
-          response.status >= 500;
-        throw new ModelDecisionError(
-          data.error?.message ?? `OpenRouter HTTP ${response.status}`,
-          retryable,
-        );
+        return {
+          ...decision,
+          degraded: data.error?.message ?? `OpenRouter HTTP ${response.status}`,
+        };
       }
       const choice = data.choices?.[0];
       const content = choice?.message?.content;
-      if (!content)
-        throw new ModelDecisionError(
-          choice?.error?.message ??
+      if (!content) {
+        return {
+          ...decision,
+          degraded:
+            choice?.error?.message ??
             `OpenRouter returned no directive (${choice?.finish_reason ?? "no choice"})`,
-          true,
-        );
-      let parsed: Partial<AgentDirective>;
-      try {
-        parsed = JSON.parse(content) as Partial<AgentDirective>;
-      } catch {
-        throw new ModelDecisionError("OpenRouter directive was not valid JSON", false);
+        };
       }
-      const creativeSession =
-        parsed.creativeSession == null
-          ? undefined
-          : (parsed.creativeSession as CreativeSessionProposal);
-      const artifactSpecification =
-        parsed.artifactSpecification == null
-          ? undefined
-          : (parsed.artifactSpecification as ArtifactSpecification);
-      // The error names each failed check so live failures can be traced to a field.
-      const failedFields = Object.entries({
-        goal: !isGoal(parsed.goal),
-        targetMaterial: !isMaterial(parsed.targetMaterial),
-        controllerAction: !isAction(parsed.controllerAction),
-        actionId: typeof parsed.actionId !== "string",
-        craftActionId: typeof parsed.craftActionId !== "string",
-        speech: typeof parsed.speech !== "string",
-        icon: !assignableActionIcons.includes(
-          parsed.icon as (typeof assignableActionIcons)[number],
-        ),
-        artifactSpecification:
-          artifactSpecification !== undefined &&
-          !isArtifactSpecificationShape(artifactSpecification),
-        creativeSession: creativeSession !== undefined && !isCreativeSessionShape(creativeSession),
-      })
-        .filter(([, failed]) => failed)
-        .map(([field]) => field);
-      if (failedFields.length) {
-        throw new ModelDecisionError(
-          `OpenRouter directive failed local schema validation: ${failedFields.join(", ")}`,
-          false,
-        );
+      const generationCost = data.usage?.cost ?? 0;
+      world.llm.totalCost += generationCost;
+      if (textPlan.kind === "build") {
+        const parsed = parseBuildSpecReply(content, mechanisms.communication);
+        if (!parsed.ok) return { ...decision, degraded: parsed.error };
+        return {
+          directive: {
+            ...decision.directive,
+            note: parsed.value.note || decision.directive.note,
+            artifactSpecification: parsed.value.artifactSpecification,
+            speech: parsed.value.speech ?? decision.directive.speech,
+          },
+          model: decision.model,
+          cost: decision.cost + generationCost,
+        };
       }
-      world.llm.totalCost += data.usage?.cost ?? 0;
+      const parsed = parseCreativeSessionReply(content, mechanisms.communication);
+      if (!parsed.ok) return { ...decision, degraded: parsed.error };
       return {
         directive: {
           ...decision.directive,
-          note: String(parsed.note ?? "follow local evidence").slice(0, 120),
-          artifactSpecification:
-            decision.directive.goal === "build" ? artifactSpecification : undefined,
-          creativeSession: decision.directive.goal === "create" ? creativeSession : undefined,
-          speech: (parsed.speech as string).slice(0, 80),
+          note: parsed.value.note || decision.directive.note,
+          creativeSession: parsed.value.creativeSession,
+          speech: parsed.value.speech ?? decision.directive.speech,
         },
         model: decision.model,
-        cost: decision.cost + (data.usage?.cost ?? 0),
+        cost: decision.cost + generationCost,
       };
     } catch (error) {
-      // Transient failures keep their retry; a definite refusal keeps the Clef choice.
-      if (!(error instanceof ModelDecisionError))
-        throw new ModelDecisionError(
-          error instanceof Error ? error.message : "OpenRouter transport failed",
-          true,
-        );
-      if (error.retryable) throw error;
-      return { ...decision, degraded: error.message };
+      // Transient text failures keep the valid Clef choice instead of stalling world time
+      // and re-billing Clef on the next second.
+      return {
+        ...decision,
+        degraded: error instanceof Error ? error.message : "OpenRouter transport failed",
+      };
     } finally {
       clearTimeout(timeout);
     }
@@ -1890,71 +1848,6 @@ function providerCooldown(response: Response, message = ""): number {
   const seconds = retryAfter === null ? NaN : Number(retryAfter);
   if (Number.isFinite(seconds)) return Date.now() + Math.max(1_000, seconds * 1_000);
   return Math.max(Date.now() + 900_000, Date.parse(retryAfter ?? "") || 0);
-}
-
-function isGoal(value: unknown): value is AgentDirective["goal"] {
-  return (
-    typeof value === "string" &&
-    ["explore", "gather", "build", "inspect", "maintain", "craft", "create"].includes(value)
-  );
-}
-
-function isMaterial(value: unknown): value is MaterialKind {
-  return (
-    typeof value === "string" &&
-    ["water", "fungus", "mineral", "cellulose", "chitin"].includes(value)
-  );
-}
-
-function isAction(value: unknown): value is ControllerAction {
-  return (
-    typeof value === "string" &&
-    ["collect-water", "remediate", "heal", "grow", "signal"].includes(value)
-  );
-}
-
-function isArtifactSpecificationShape(value: unknown): value is ArtifactSpecification {
-  if (!value || typeof value !== "object") return false;
-  const specification = value as Partial<ArtifactSpecification>;
-  return (
-    typeof specification.name === "string" &&
-    specification.name.trim().length >= 2 &&
-    typeof specification.claimedFunction === "string" &&
-    specification.claimedFunction.trim().length >= 8 &&
-    typeof specification.architecture === "string" &&
-    specification.architecture.trim().length >= 8 &&
-    typeof specification.bioInspiration === "string" &&
-    specification.bioInspiration.trim().length >= 3 &&
-    typeof specification.predictedEffects === "string" &&
-    specification.predictedEffects.trim().length >= 8
-  );
-}
-
-function isActionProposalShape(value: unknown): value is AgentActionProposal {
-  if (!value || typeof value !== "object") return false;
-  const proposal = value as Partial<AgentActionProposal>;
-  return (
-    typeof proposal.name === "string" &&
-    typeof proposal.algorithm === "string" &&
-    assignableActionIcons.includes(proposal.icon as (typeof assignableActionIcons)[number]) &&
-    Array.isArray(proposal.program) &&
-    proposal.program.length <= 4 &&
-    proposal.program.every((step) =>
-      modelActionPrimitives.includes(step as (typeof modelActionPrimitives)[number]),
-    )
-  );
-}
-
-function isCreativeSessionShape(value: unknown): value is CreativeSessionProposal {
-  if (!isActionProposalShape(value)) return false;
-  const session = value as Partial<CreativeSessionProposal>;
-  return (
-    Array.isArray(session.ingredients) &&
-    session.ingredients.length === 2 &&
-    session.ingredients.every(isMaterial) &&
-    typeof session.purpose === "string" &&
-    session.purpose.length <= 120
-  );
 }
 
 export default {

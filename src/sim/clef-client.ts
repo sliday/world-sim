@@ -5,8 +5,15 @@ import type {
   DecisionResponse,
 } from "./harness-types";
 
-export const CLEF_MODEL = "cloudflare/clef-flash";
+/** Default Cloudflare Clef 2 decision model on OpenRouter (Qwen4-35B-A3B MoE). */
+export const CLEF_MODEL = "cloudflare/clef-2";
 
+/** Lightweight Cloudflare Clef Flash model ID for optional cost-floor overrides. */
+export const CLEF_FLASH_MODEL = "cloudflare/clef-flash";
+
+/**
+ * Error thrown when a Clef Decisions API request fails validation, quota, or transport.
+ */
 export class ClefDecisionError extends Error {
   readonly retryable: boolean;
   readonly status?: number;
@@ -21,10 +28,19 @@ export class ClefDecisionError extends Error {
   }
 }
 
+/**
+ * Creates a validated OpenRouter Decisions API client for Cloudflare Clef models.
+ *
+ * @param apiKey OpenRouter bearer token.
+ * @param fetchImpl Optional fetch implementation for testing.
+ * @param timeoutMs Request abort timeout in milliseconds.
+ * @param model OpenRouter decision model identifier (defaults to `CLEF_MODEL`).
+ */
 export function createClefClient(
   apiKey: string,
   fetchImpl: typeof fetch = fetch,
   timeoutMs = 12_000,
+  model = CLEF_MODEL,
 ): ClefClient {
   return {
     async decide(
@@ -46,7 +62,7 @@ export function createClefClient(
             "HTTP-Referer": "https://stigmergy-world.stas6236.workers.dev",
             "X-OpenRouter-Title": "Stigmergy World",
           },
-          body: JSON.stringify({ model: CLEF_MODEL, state, questions }),
+          body: JSON.stringify({ model, state, questions }),
         });
         const data = (await response.json().catch(() => {
           if (response.ok)

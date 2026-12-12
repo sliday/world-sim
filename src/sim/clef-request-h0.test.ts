@@ -1,9 +1,8 @@
 // Golden request bodies for routine Clef decisions. The snapshots under __snapshots__/clef-h0
-// were recorded from requestClefDirective before the harness refactor (commit d0168e2) and
-// re-recorded after #11 reworded the hold question for 600-tick macroturns; a decision without
-// a harness, or under H0, must keep sending exactly these bytes.
+// pin the exact wire format for open H0 decisions (and verify that forced decisions make zero
+// Clef requests); a decision without a harness, or under H0, must keep sending the same bytes.
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { createClefClient } from "./clef-client";
+import { CLEF_MODEL, createClefClient } from "./clef-client";
 import { requestClefDirective } from "./clef-decisions";
 import { advanceWorld, createInitialWorld, decisionObservation } from "./engine";
 import { baseHarness, situationFeatures } from "./harness";
@@ -146,7 +145,7 @@ function capture(bodies: string[]): typeof fetch {
         ];
       }),
     );
-    return Response.json({ model: "cloudflare/clef-flash", answers, usage: { cost: 0 } });
+    return Response.json({ model: CLEF_MODEL, answers, usage: { cost: 0 } });
   }) as typeof fetch;
 }
 
@@ -155,6 +154,14 @@ function adoptedH0(): AgentHarness {
   return { ...baseHarness(), revision: 3, roundId: "round-600-A001", adoptedTick: 600 };
 }
 
+const forcedScenarios = new Set([
+  "emergency",
+  "creative",
+  "commitment",
+  "lived-A001",
+  "lived-A037",
+  "lived-A100",
+]);
 const cases = scenarios().map((entry) => [entry.name, entry] as const);
 
 describe("routine Clef request bodies", () => {
@@ -162,6 +169,10 @@ describe("routine Clef request bodies", () => {
     const bodies: string[] = [];
     vi.stubGlobal("fetch", capture(bodies));
     await requestClefDirective("key", scenario.state);
+    if (forcedScenarios.has(name)) {
+      expect(bodies).toHaveLength(0);
+      return;
+    }
     expect(bodies).toHaveLength(1);
     await expect(bodies[0]).toMatchFileSnapshot(`./__snapshots__/clef-h0/${name}.txt`);
   });
@@ -177,6 +188,10 @@ describe("routine Clef request bodies", () => {
       });
       vi.stubGlobal("fetch", capture([]));
       expect(directive).toEqual((await requestClefDirective("key", scenario.state)).directive);
+      if (forcedScenarios.has(name)) {
+        expect(bodies).toHaveLength(0);
+        continue;
+      }
       expect(bodies).toHaveLength(1);
       await expect(bodies[0]).toMatchFileSnapshot(`./__snapshots__/clef-h0/${name}.txt`);
     }
@@ -193,6 +208,10 @@ describe("routine Clef request bodies", () => {
       decisionClef: createClefClient("key", capture(bodies)),
     });
     await deps.decide(baseHarness(), 2, 7);
+    if (forcedScenarios.has(name)) {
+      expect(bodies).toHaveLength(0);
+      return;
+    }
     expect(bodies).toHaveLength(1);
     await expect(bodies[0]).toMatchFileSnapshot(`./__snapshots__/clef-h0/${name}.txt`);
   });

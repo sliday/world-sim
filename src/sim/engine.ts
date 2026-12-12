@@ -792,7 +792,10 @@ function gather(agent: Agent, state: WorldState, rng: Rng): boolean {
   const tile = tileAt(state, agent.x, agent.y);
   const material = materialForTerrain[tile.terrain];
   if (!material || tile.richness < 0.08) return false;
-  if (!agent.materialPurposes[material] && materialStockSatisfied(agent, material)) return false;
+  const neededForCraft =
+    agent.craftingTarget !== undefined &&
+    agent.inventory[material] < craftingRequirement(agent.craftingTarget.ingredients, material);
+  if (!neededForCraft && materialStockSatisfied(agent, material)) return false;
   const amount = Math.min(tile.richness, 0.45 + rng.next() * 0.45);
   agent.inventory[material] += amount;
   tile.richness = Math.max(0.02, tile.richness - amount * 0.035);
@@ -1092,6 +1095,24 @@ function artifactPerformance(
   );
 }
 
+/**
+ * Returns true when the agent already owns a standing, unadopted artifact at the
+ * given station, which blocks building or forking another copy there.
+ */
+export function isBuildBlockedAtStation(
+  agent: Pick<Agent, "id">,
+  state: Pick<WorldState, "artifacts">,
+  stationId: string,
+): boolean {
+  return state.artifacts.some(
+    (artifact) =>
+      artifact.creatorId === agent.id &&
+      artifact.stationId === stationId &&
+      artifact.health > 0.08 &&
+      artifact.adopters.length === 0,
+  );
+}
+
 function build(agent: Agent, state: WorldState, rng: Rng): boolean {
   const material = canBuild(agent);
   if (!material) return false;
@@ -1107,16 +1128,7 @@ function build(agent: Agent, state: WorldState, rng: Rng): boolean {
   // An agent does not pile up artifacts, forks included: while its own standing artifact from this
   // station has no adopter, a new build or fork there fails. The agent keeps its program until its
   // hold ends.
-  if (
-    state.artifacts.some(
-      (artifact) =>
-        artifact.creatorId === agent.id &&
-        artifact.stationId === station.id &&
-        artifact.health > 0.08 &&
-        artifact.adopters.length === 0,
-    )
-  )
-    return false;
+  if (isBuildBlockedAtStation(agent, state, station.id)) return false;
   const controller = controllerFor(agent, canFork ? parent : undefined, rng);
   const generation = canFork ? parent.generation + 1 : 1;
   const id = `T${String(state.tick).padStart(6, "0")}-${agent.id}`;
@@ -1288,6 +1300,29 @@ function executeAgentScript(agent: Agent, state: WorldState, rng: Rng): boolean 
     const craftsBefore = agent.crafts;
     if (agent.craftingTarget?.mode === expectedMode && completeCrafting(agent, state)) {
       wakeHoldingAgent(state, agent);
+      if (
+        !agent.craftingTarget &&
+        agent.nextDecisionTick > state.tick + DECISION_CHECK_INTERVAL_TICKS
+      ) {
+        // Early wake was deferred by the once-per-macroturn cap; switch off the target-less
+        // crafting program locally so the agent does not stall and reboot before its next decision.
+        const needsWater =
+          agent.energy < HOLD_WAKE_ENERGY && agent.inventory.water < HOLD_WAKE_WATER;
+        const fallbackGoal: AgentGoal = needsWater ? "gather" : "explore";
+        const fallbackAction =
+          state.actionLibrary.find((action) => action.id === actionIdForGoal(fallbackGoal)) ??
+          state.actionLibrary[0]!;
+        agent.directive.goal = fallbackGoal;
+        if (needsWater) agent.directive.targetMaterial = "water";
+        agent.directive.actionId = fallbackAction.id;
+        agent.script = {
+          ...agent.script,
+          actionId: fallbackAction.id,
+          icon: fallbackAction.icon,
+          program: [...fallbackAction.program],
+        };
+        agent.scriptCursor = 0;
+      }
       agent.script.lastResult =
         agent.crafts > craftsBefore
           ? expectedMode === "creative"

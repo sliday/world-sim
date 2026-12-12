@@ -32,6 +32,7 @@ import {
 import type {
   AgentHarness,
   ClefClient,
+  DecisionResponse,
   EditVerdict,
   HarnessComponent,
   LibraryEntry,
@@ -52,6 +53,8 @@ export interface RoundWiring {
   clef: ClefClient;
   /** Transport for decide() (references, probes, successors); defaults to `clef`. */
   decisionClef?: ClefClient;
+  /** Decision model label recorded when a harness resolves all questions locally. */
+  model?: string;
   /** The state a routine decision sends. Defaults to the agent's observation at decisionTick. */
   observation?: Record<string, unknown>;
   /** Library rows of this world's interaction condition. Visibility is filtered here. */
@@ -91,6 +94,11 @@ export function createRoundDeps(wiring: RoundWiring): WiredRound {
     shared: mechanismsForCondition(world.interactionCondition).skillLibrary,
   });
   const decisionClef = wiring.decisionClef ?? clef;
+  const roundModel = wiring.model ?? CLEF_MODEL;
+  // Cache identical { state, asked } requests within a single round so no-op edits
+  // (e.g. skill triggers, inactive guards, or single-edit compositions matching a probe)
+  // reuse exact probabilities without sending a duplicate Clef request.
+  const decisionCache = new Map<string, Promise<DecisionResponse>>();
   const deps: RoundDeps = {
     clef,
     cue,
@@ -99,9 +107,25 @@ export function createRoundDeps(wiring: RoundWiring): WiredRound {
     async decide(harness, draws, seed) {
       const options: ClefHarnessOptions = { harness, features, knownActionIds };
       const { state, asked, fixed, emergencyWater } = prepareClefDecision(observation, options);
-      const response = Object.keys(asked).length
-        ? await decisionClef.decide(state, asked)
-        : { answers: {}, model: CLEF_MODEL, cost: 0 };
+      let response: DecisionResponse;
+      if (Object.keys(asked).length === 0) {
+        response = { answers: {}, model: roundModel, cost: 0 };
+      } else {
+        const cacheKey = JSON.stringify({ state, asked });
+        const cached = decisionCache.get(cacheKey);
+        if (cached) {
+          response = { ...(await cached), cost: 0 };
+        } else {
+          const pending = decisionClef.decide(state, asked);
+          decisionCache.set(cacheKey, pending);
+          try {
+            response = await pending;
+          } catch (error) {
+            decisionCache.delete(cacheKey);
+            throw error;
+          }
+        }
+      }
       const rng = new Rng(seed);
       const draw = (id: string) =>
         sampleChoice(response.answers[id]!, Object.keys(asked[id]!.criteria), rng);

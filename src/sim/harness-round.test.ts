@@ -228,8 +228,8 @@ describe("Harness² round on the real modules", { timeout: 20_000 }, () => {
     );
     expect(result.rows.map((row) => row.verdict)).toEqual(["no observed effect"]);
     expect(result.directive).toMatchObject({ goal: "gather", targetMaterial: "water" });
-    for (const request of wired.decisionRequests)
-      expect(Object.keys(request.questions)).toEqual(["controllerAction"]);
+    // Emergency-water forces every decision locally, so zero decision HTTP requests are sent.
+    expect(wired.decisionRequests).toHaveLength(0);
     expect(result.record.adoptedRun).toBe("succ-1");
     expect(result.adoptedHarness).toMatchObject({
       revision: 1,
@@ -293,8 +293,9 @@ describe("Harness² round on the real modules", { timeout: 20_000 }, () => {
     agent.inventory.water = 2;
 
     const first = await playRound("parallel", 1, { source: open, roundId: "round-open-1" });
-    // decide: ref-1, inv-1, succ-1. Clef: Editor, Composer, Reflector.
+    // decide: ref-1, inv-1, succ-1 (succ-1 matches inv-1 and hits the per-round cache, so only 2 HTTP calls).
     expect(first.wired.calls).toEqual({ decide: 3, clef: 3 });
+    expect(first.wired.decisionRequests).toHaveLength(2);
     const entry = first.result.entry!;
     expect(entry.experience?.lesson).toMatch(/^Add to procedure: /);
     expect(first.result.rows.map((row) => row.verdict)).toEqual(["helped"]);

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { createClefClient } from "./clef-client";
+import { CLEF_FLASH_MODEL, CLEF_MODEL, createClefClient } from "./clef-client";
 import type { DecisionQuestion } from "./harness-types";
 
 afterEach(() => {
@@ -24,9 +24,9 @@ function questions(): Record<string, DecisionQuestion> {
   };
 }
 
-function responseBody() {
+function responseBody(model = CLEF_MODEL) {
   return {
-    model: "cloudflare/clef-flash",
+    model,
     answers: {
       inv: { type: "choice", choice: "e1", confidence: 0.8, probabilities: { keep: 0.2, e1: 0.8 } },
       dom: {
@@ -52,7 +52,7 @@ describe("Clef client", () => {
       expect(headers.get("X-OpenRouter-Title")).toBe("Stigmergy World");
       if (typeof init?.body !== "string") throw new Error("Expected a JSON request body");
       expect(JSON.parse(init.body)).toEqual({
-        model: "cloudflare/clef-flash",
+        model: CLEF_MODEL,
         state,
         questions: questions(),
       });
@@ -60,13 +60,27 @@ describe("Clef client", () => {
     });
     const result = await createClefClient("existing-key", fetch).decide(state, questions());
     expect(result).toEqual({
-      model: "cloudflare/clef-flash",
+      model: CLEF_MODEL,
       cost: 0.00003,
       answers: {
         inv: { choice: "e1", confidence: 0.8, probabilities: { keep: 0.2, e1: 0.8 } },
         dom: { choice: "keep", confidence: 0.6, probabilities: { keep: 0.6, e2: 0.4 } },
       },
     });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("supports an explicit Clef model override such as clef-flash", async () => {
+    const fetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      if (typeof init?.body !== "string") throw new Error("Expected a JSON request body");
+      expect(JSON.parse(init.body).model).toBe(CLEF_FLASH_MODEL);
+      return Response.json(responseBody(CLEF_FLASH_MODEL));
+    });
+    const result = await createClefClient("key", fetch, 12_000, CLEF_FLASH_MODEL).decide(
+      state,
+      questions(),
+    );
+    expect(result.model).toBe(CLEF_FLASH_MODEL);
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 

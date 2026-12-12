@@ -1,6 +1,12 @@
 export const AGENT_MEMORY_TOKEN_CAP = 250_000;
 export const AGENT_MEMORY_COMPACT_TARGET = 175_000;
-export const AGENT_MEMORY_CONTEXT_TOKENS = 3_000;
+export const AGENT_MEMORY_CONTEXT_TOKENS = 250;
+
+/** Compact agent memory payload sent to models on routine decisions. */
+export interface ICompactMemoryContext {
+  summary?: string;
+  recent: string[];
+}
 
 export interface DurableMemoryEntry {
   seq: number;
@@ -96,7 +102,12 @@ export function compactMemoryLog(
   const first = removedEntries[0]!;
   const last = removedEntries.at(-1)!;
   const signals = removedRuns
-    .filter((entry) => /build|discover|repair|author|heard|said/i.test(entry.content))
+    .filter(
+      (entry) =>
+        entry.kind !== "said" &&
+        entry.kind !== "heard" &&
+        /build|built|fork|craft|mixed|discover|repair|author|refined/i.test(entry.content),
+    )
     .slice(-24)
     .map((entry) => {
       const count = Math.max(1, entry.repeatCount ?? 1);
@@ -129,5 +140,92 @@ export function compactMemoryLog(
     removed: removedEntries.length,
     kept,
     totalTokens: kept.reduce((total, entry) => total + entry.tokens, summaryTokens),
+  };
+}
+
+const MEMORY_CHATTER_LINE = /^(?:-\s*T\d+(?:[–-]T\d+)?(?:\s*×\d+)?\s+)?(?:Heard|Said)\b/iu;
+
+function clipMemoryLine(value: string, max: number): string {
+  const clean = value.replace(/\s+/g, " ").trim();
+  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+}
+
+/**
+ * Strips legacy repetitive speech chatter (`Heard`/`Said`) and empty `Durable signals:`
+ * headings from a persisted compacted summary while keeping compaction headers and
+ * durable milestone lines. Idempotent so startup hygiene does zero work once clean.
+ */
+export function scrubMemorySummary(summary: string): string {
+  if (!summary.trim()) return "";
+  const rawLines = summary
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const kept: string[] = [];
+  for (let index = 0; index < rawLines.length; index += 1) {
+    const line = rawLines[index]!;
+    if (line === "# COMPACTED LONG-TERM MEMORY") continue;
+    if (MEMORY_CHATTER_LINE.test(line)) continue;
+    if (line === "Durable signals:") {
+      // Only emit this section heading if at least one non-chatter signal line follows it.
+      let hasSignal = false;
+      for (let lookahead = index + 1; lookahead < rawLines.length; lookahead += 1) {
+        const candidate = rawLines[lookahead]!;
+        if (candidate === "Durable signals:" || /^T\d+[–-]T\d+:/u.test(candidate)) break;
+        if (!MEMORY_CHATTER_LINE.test(candidate) && candidate !== "# COMPACTED LONG-TERM MEMORY") {
+          hasSignal = true;
+          break;
+        }
+      }
+      if (!hasSignal) continue;
+    }
+    kept.push(line);
+  }
+  return kept.length > 0 ? `# COMPACTED LONG-TERM MEMORY\n${kept.join("\n")}` : "";
+}
+
+/**
+ * Formats an agent's persisted summary and recent durable memories into a tight
+ * model-context payload. Filters repetitive speech chatter from legacy summaries,
+ * omits storage metadata (`seq`, `tokens`), and trims on line boundaries.
+ */
+export function formatMemoryContext(
+  summary: string,
+  recent: readonly DurableMemoryEntry[],
+  maxChars = AGENT_MEMORY_CONTEXT_TOKENS * 3,
+): ICompactMemoryContext {
+  const formattedRecent = recent
+    .slice(-4)
+    .map((entry) => {
+      const count = Math.max(1, entry.repeatCount ?? 1);
+      const repeat = count > 1 ? `×${count}` : "";
+      return clipMemoryLine(`T${entry.tick}${repeat} ${entry.kind}: ${entry.content}`, 110);
+    })
+    .filter(Boolean);
+  const recentChars = formattedRecent.reduce((total, line) => total + line.length, 0);
+  const summaryBudget = Math.max(0, maxChars - recentChars);
+  const summaryLines = summary
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter(
+      (line) =>
+        Boolean(line) &&
+        !line.startsWith("#") &&
+        line !== "Durable signals:" &&
+        !MEMORY_CHATTER_LINE.test(line),
+    );
+  const keptSummary: string[] = [];
+  let usedChars = 0;
+  for (let index = summaryLines.length - 1; index >= 0; index -= 1) {
+    const line = clipMemoryLine(summaryLines[index]!, 140);
+    const nextLength = usedChars + line.length + (keptSummary.length > 0 ? 1 : 0);
+    if (nextLength > summaryBudget) break;
+    keptSummary.unshift(line);
+    usedChars = nextLength;
+  }
+  const summaryText = keptSummary.join("\n");
+  return {
+    ...(summaryText ? { summary: summaryText } : {}),
+    recent: formattedRecent,
   };
 }

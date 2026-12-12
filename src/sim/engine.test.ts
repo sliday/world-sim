@@ -33,7 +33,9 @@ import {
   collapseRepeatedMemory,
   compactMemoryLog,
   estimateMemoryTokens,
+  formatMemoryContext,
   memoryRunKey,
+  scrubMemorySummary,
 } from "./memory-log";
 import {
   clampOverlayAnchor,
@@ -1876,5 +1878,176 @@ describe("deterministic consequence layer", () => {
       content,
     });
     expect(collapsed[2]).toMatchObject({ firstTick: 180, lastTick: 180, repeatCount: 1 });
+  });
+
+  it("excludes repetitive speech chatter from compacted summaries and tight model memory context", () => {
+    const entries = [
+      {
+        seq: 1,
+        tick: 10,
+        kind: "heard",
+        content: "Heard A029: “Ground plain here keep searching.”",
+        tokens: 18,
+      },
+      {
+        seq: 2,
+        tick: 20,
+        kind: "said",
+        content: "Said to A015: “Ground plain here keep searching.”",
+        tokens: 18,
+      },
+      {
+        seq: 3,
+        tick: 30,
+        kind: "craft",
+        content: "A001 crafted Tidal Dew Wick from water + fungus",
+        tokens: 18,
+      },
+      {
+        seq: 4,
+        tick: 40,
+        kind: "decision",
+        content: "A001 chose explore: survey ridge",
+        tokens: 14,
+      },
+    ];
+    const compacted = compactMemoryLog(entries, "", 50, 20)!;
+    expect(compacted.summary).not.toContain("Ground plain here keep searching");
+    expect(compacted.summary).toContain("crafted Tidal Dew Wick");
+
+    const legacySummary = [
+      "# COMPACTED LONG-TERM MEMORY",
+      ...Array.from(
+        { length: 120 },
+        (_, index) => `- T${100 + index} Heard A029: “Ground plain here keep searching.”`,
+      ),
+      "- T900 A001 built Basalt Veil at foundry",
+    ].join("\n");
+    const formatted = formatMemoryContext(legacySummary, entries, 400);
+    expect(formatted.recent).toHaveLength(4);
+    expect(formatted.summary).toContain("built Basalt Veil");
+    expect(formatted.summary).not.toContain("Ground plain here");
+    expect(JSON.stringify(formatted).length).toBeLessThan(650);
+
+    const dirtyWithEmptySection = [
+      "# COMPACTED LONG-TERM MEMORY",
+      "T100–T200: 50 memories compressed into 10 runs (heard 40, said 10).",
+      "Durable signals:",
+      "- T120 Heard A029: “Ground plain here keep searching.”",
+      "- T140 Said to A015: “Ground plain here keep searching.”",
+      "T201–T300: 20 memories compressed into 5 runs (build 1, heard 19).",
+      "Durable signals:",
+      "- T250 A001 built Basalt Veil at foundry",
+      "- T260 Heard A003: “Ground plain here keep searching.”",
+    ].join("\n");
+    const scrubbed = scrubMemorySummary(dirtyWithEmptySection);
+    expect(scrubbed).toBe(
+      [
+        "# COMPACTED LONG-TERM MEMORY",
+        "T100–T200: 50 memories compressed into 10 runs (heard 40, said 10).",
+        "T201–T300: 20 memories compressed into 5 runs (build 1, heard 19).",
+        "Durable signals:",
+        "- T250 A001 built Basalt Veil at foundry",
+      ].join("\n"),
+    );
+    expect(scrubMemorySummary(scrubbed)).toBe(scrubbed);
+    expect(
+      scrubMemorySummary("# COMPACTED LONG-TERM MEMORY\nDurable signals:\n- T1 Heard A1: hi"),
+    ).toBe("");
+  });
+
+  it("stops gathering a reserved crafting ingredient once the craft requirement and stock target are met", () => {
+    const world = createInitialWorld(260826081, 0);
+    const agent = world.agents[0]!;
+    const chitinIndex = world.terrain.findIndex(
+      (tile) => tile.terrain === "chitin" && tile.richness >= 0.3,
+    );
+    expect(chitinIndex).toBeGreaterThanOrEqual(0);
+    agent.x = chitinIndex % 96;
+    agent.y = Math.floor(chitinIndex / 96);
+    agent.inventory.chitin = 10;
+    agent.inventory.fungus = 0.5;
+    agent.craftingTarget = {
+      mode: "craft",
+      actionId: "test-craft",
+      actionName: "Test Craft",
+      ingredients: ["fungus", "chitin"],
+      purpose: "test hoarding guard",
+      startedTick: 0,
+    };
+    agent.materialPurposes = { fungus: "test hoarding guard", chitin: "test hoarding guard" };
+    agent.script = {
+      ...agent.script,
+      actionId: "craft",
+      program: ["gather-local"],
+    };
+    agent.scriptCursor = 0;
+
+    advanceWorld(world, 1);
+    expect(agent.inventory.chitin).toBe(10);
+    expect(agent.script.lastResult).toBe("gather-local precondition failed");
+
+    // A double-water craft requires 4 water (> normal stockTarget 3), so gathering water at 3.5 stays allowed.
+    const tidalIndex = world.terrain.findIndex(
+      (tile) => tile.terrain === "tidal" && tile.richness >= 0.5,
+    );
+    agent.x = tidalIndex % 96;
+    agent.y = Math.floor(tidalIndex / 96);
+    agent.energy = 0.9;
+    agent.inventory.water = 3.5;
+    agent.craftingTarget.ingredients = ["water", "water"];
+    agent.scriptCursor = 0;
+    advanceWorld(world, 1);
+    expect(agent.inventory.water).toBeGreaterThan(3.5);
+  });
+
+  it("switches off a target-less crafting program locally when early wake is capped after craft completion", () => {
+    const world = createInitialWorld(260826081, 0);
+    const agent = world.agents[0]!;
+    const decisionTick = agent.nextDecisionTick;
+    agent.curiosity = 1;
+    agent.energy = 0.5;
+    agent.inventory.water = 1.0;
+    agent.inventory.fungus = 2;
+    agent.inventory.mineral = 2;
+    // Simulate having already used the one early wake allowed this macroturn.
+    agent.lastWakeTick = decisionTick;
+    expect(
+      applyDirective(
+        world,
+        agent.id,
+        {
+          goal: "create",
+          targetMaterial: "fungus",
+          controllerAction: "grow",
+          note: "test wake-capped completion fallback",
+          source: "openrouter",
+          actionId: "creative-session",
+          holdMacroturns: 4,
+          creativeSession: {
+            name: "Mineral Ridge Scan",
+            icon: "✦",
+            algorithm: "Scan terrain then seek stations and roam across nearby ridges.",
+            program: ["scan-local", "seek-station", "roam"],
+            ingredients: ["fungus", "mineral"],
+            purpose: "map stations without stalling",
+          },
+        },
+        true,
+        decisionTick,
+      ),
+    ).toBe(true);
+
+    advanceWorld(world, 1);
+    expect(agent.craftingTarget).toBeUndefined();
+    expect(agent.script.actionId).toBe("forage");
+    expect(agent.directive.goal).toBe("gather");
+    expect(agent.directive.targetMaterial).toBe("water");
+    expect(agent.script.lastResult).toBe("built a novel action");
+
+    // Subsequent ticks must execute forage instead of stalling on mix-local and rebooting.
+    advanceWorld(world, 20);
+    expect(agent.script.lastResult).not.toContain("mix-local");
+    expect(agent.script.lastResult).not.toContain("seek-crafting-material");
   });
 });
