@@ -424,12 +424,23 @@ const renderer = createWorldSketch(canvasHost, client.snapshot, {
 });
 const heatButton = document.querySelector<HTMLButtonElement>("#heat-button")!;
 const heatKey = document.querySelector<HTMLElement>("#heat-key")!;
+const topActions = document.querySelector<HTMLElement>(".top-actions")!;
 const heatViewStorageKey = "stigmergy:heat-view";
+
+function syncRightRailOffset(): void {
+  const anchor = !heatKey.hidden ? heatKey : topActions;
+  const rect = anchor.getBoundingClientRect();
+  if (rect.height > 0) {
+    worldShell.style.setProperty("--right-rail-top", `${Math.ceil(rect.bottom + 12)}px`);
+  }
+}
 
 function setHeatView(strong: boolean): void {
   renderer.setHeatView(strong ? "strong" : "faint");
   heatButton.setAttribute("aria-pressed", String(strong));
   heatKey.hidden = !strong;
+  worldShell.classList.toggle("heat-open", strong);
+  window.requestAnimationFrame(syncRightRailOffset);
   try {
     localStorage.setItem(heatViewStorageKey, strong ? "strong" : "faint");
   } catch {
@@ -1607,9 +1618,11 @@ window.addEventListener("beforeunload", () => {
   renderer.remove();
 });
 window.addEventListener("load", () => {
+  syncRightRailOffset();
   if (craftTreePage.classList.contains("visible")) craftTreeClose.focus();
 });
 window.addEventListener("resize", () => {
+  syncRightRailOffset();
   if (craftTreePage.classList.contains("visible")) fitCraftGraph(false);
 });
 

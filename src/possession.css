@@ -642,7 +642,7 @@
 .world-coord-readout {
   position: absolute;
   z-index: 2;
-  bottom: 108px;
+  bottom: 158px;
   left: 22px;
   padding: 5px 9px;
   border: 1px solid rgba(242, 237, 207, 0.2);
@@ -652,6 +652,12 @@
   letter-spacing: 0.08em;
   pointer-events: none;
   backdrop-filter: blur(8px);
+}
+
+@media (max-width: 900px) {
+  .world-coord-readout {
+    display: none;
+  }
 }
 
 .event-list .event {

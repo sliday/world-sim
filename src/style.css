@@ -195,15 +195,15 @@ a:focus-visible {
   box-shadow: 2px 2px 0 var(--ink);
 }
 
-/* Anchored under the button bar, however many rows it wraps to. */
+/* Anchored under the button bar, flush with the 360px right rail. */
 .heat-key {
   position: absolute;
-  z-index: 2;
-  top: calc(100% + 8px);
+  z-index: 4;
+  top: calc(100% + 10px);
   right: 0;
   display: grid;
   gap: 6px;
-  width: min(292px, calc(100vw - 44px));
+  width: min(360px, calc(100vw - 44px));
   padding: 10px 12px;
   font-size: 10px;
   letter-spacing: 0.08em;
@@ -309,11 +309,16 @@ a.pixel-button {
 .event-panel {
   position: absolute;
   z-index: 2;
+  top: var(--right-rail-top, 82px);
   right: 22px;
-  top: 50%;
   width: min(360px, calc(100vw - 44px));
-  transform: translateY(-50%);
+  max-height: calc(100dvh - var(--right-rail-top, 82px) - 56px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  transform: translateX(0);
   transition:
+    top 180ms ease,
+    max-height 180ms ease,
     opacity 160ms ease,
     transform 160ms ease;
 }
@@ -321,29 +326,38 @@ a.pixel-button {
 .agent-inspector {
   position: absolute;
   z-index: 3;
-  top: 50%;
+  top: var(--right-rail-top, 82px);
   right: 22px;
   width: min(360px, calc(100vw - 44px));
-  max-height: calc(100vh - 190px);
+  max-height: calc(100dvh - var(--right-rail-top, 82px) - 56px);
   overflow: auto;
+  overscroll-behavior: contain;
   opacity: 0;
   pointer-events: none;
-  transform: translate(16px, -50%);
+  transform: translateX(16px);
   transition:
+    top 180ms ease,
+    max-height 180ms ease,
     opacity 160ms ease,
     transform 160ms ease;
+}
+
+.heat-open .event-panel,
+.heat-open .agent-inspector {
+  top: var(--right-rail-top, 186px);
+  max-height: calc(100dvh - var(--right-rail-top, 186px) - 56px);
 }
 
 .agent-selected .event-panel {
   opacity: 0;
   pointer-events: none;
-  transform: translate(16px, -50%);
+  transform: translateX(16px);
 }
 
 .agent-selected .agent-inspector {
   opacity: 1;
   pointer-events: auto;
-  transform: translate(0, -50%);
+  transform: translateX(0);
 }
 
 .agent-inspector-head {
@@ -1914,6 +1928,7 @@ a.pixel-button {
     right: 14px;
     bottom: 104px;
     width: 310px;
+    max-height: calc(100dvh - 182px);
     transform: none;
   }
 
@@ -1924,6 +1939,12 @@ a.pixel-button {
     width: 310px;
     max-height: calc(100vh - 182px);
     transform: translateX(14px);
+  }
+
+  .heat-open .event-panel,
+  .heat-open .agent-inspector {
+    top: auto;
+    max-height: calc(100dvh - 182px);
   }
 
   .agent-selected .event-panel {
