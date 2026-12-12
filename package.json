@@ -15,12 +15,14 @@
   },
   "dependencies": {
     "@hackernoon/pixel-icon-library": "^1.1.0",
-    "p5": "^2.3.2"
+    "p5": "^2.3.2",
+    "three": "^0.187.0"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.1.2",
     "@cloudflare/workers-types": "^5.20260828.1",
     "@types/p5": "^1.7.7",
+    "@types/three": "^0.187.0",
     "typescript": "~6.0.2",
     "vite": "npm:@voidzero-dev/vite-plus-core@0.3.0",
     "vite-plus": "0.3.0",

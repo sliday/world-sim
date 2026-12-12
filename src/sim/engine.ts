@@ -1496,7 +1496,7 @@ function advanceEnvironment(state: WorldState): void {
   }
 }
 
-export function advanceWorld(state: WorldState, steps = 1): WorldState {
+export function advanceWorld(state: WorldState, steps = 1, skipAgentId?: string): WorldState {
   ensureAgentOperatingSystem(state);
   const rng = new Rng(state.rngState);
   for (let step = 0; step < steps; step += 1) {
@@ -1507,6 +1507,12 @@ export function advanceWorld(state: WorldState, steps = 1): WorldState {
       pruneWorld(state, (text, x, y) => addEvent(state, "prune", text, x, y));
     advanceArtifacts(state, rng);
     for (const agent of state.agents) {
+      if (skipAgentId !== undefined && agent.id === skipAgentId) {
+        agent.curiosity = Math.min(1, agent.curiosity + CURIOSITY_PER_TICK);
+        sustainFromCarriedWater(agent);
+        recordTrail(agent, state);
+        continue;
+      }
       advanceAgent(agent, state, rng);
     }
     if (state.tick % 4 === 0) {
@@ -1897,4 +1903,155 @@ export function publicSnapshot(
       sandbox: "nullclaw-wasm-dsl",
     },
   };
+}
+
+/** Manual action choices available while piloting a bot in a local sandbox fork. */
+export type ManualActionKind = "gather" | "build" | "inspect" | "repair" | "scan" | "speak";
+
+/** Deterministic result reported back to the player's visor HUD after a manual action. */
+export interface IManualActionOutcome {
+  ok: boolean;
+  kind: ManualActionKind;
+  message: string;
+}
+
+/**
+ * Hydrate an independent local `WorldState` from a `PublicWorldSnapshot` so a
+ * viewer can possess and pilot any bot without mutating the persistent world.
+ */
+export function hydrateWorldFromSnapshot(snapshot: PublicWorldSnapshot): WorldState {
+  const { heat: _heat, diary: _diary, engine: _engine, ...rest } = snapshot;
+  const cloned = structuredClone(rest);
+  const world: WorldState = {
+    ...cloned,
+    occupancy: emptyOccupancy(snapshot.tick),
+  };
+  return ensureAgentOperatingSystem(world);
+}
+
+/**
+ * Move a possessed bot to wrapped grid tile `(x, y)` inside a local sandbox
+ * world and update its trajectory trail and visited regions.
+ */
+export function movePossessedAgent(
+  state: WorldState,
+  agentId: string,
+  x: number,
+  y: number,
+): boolean {
+  const agent = state.agents.find((candidate) => candidate.id === agentId);
+  if (!agent) return false;
+  const nextX = wrap(Math.floor(x), WORLD_WIDTH);
+  const nextY = wrap(Math.floor(y), WORLD_HEIGHT);
+  if (nextX === agent.x && nextY === agent.y) return false;
+  agent.x = nextX;
+  agent.y = nextY;
+  agent.mode = "surveying";
+  recordTrail(agent, state);
+  return true;
+}
+
+/**
+ * Execute one real deterministic simulator action for a possessed bot in a
+ * local sandbox world, returning a human-readable outcome for the visor HUD.
+ */
+export function executeManualAction(
+  state: WorldState,
+  agentId: string,
+  kind: ManualActionKind,
+  options: { speech?: string; controllerAction?: ControllerAction } = {},
+): IManualActionOutcome {
+  const agent = state.agents.find((candidate) => candidate.id === agentId);
+  if (!agent) return { ok: false, kind, message: `Agent ${agentId} not found.` };
+  const rng = new Rng(state.rngState);
+  const tile = tileAt(state, agent.x, agent.y);
+
+  let ok = false;
+  let message = "";
+
+  if (kind === "scan") {
+    const mat = materialForTerrain[tile.terrain];
+    agent.mode = "surveying";
+    agent.script.lastResult = `scanned ${tile.terrain}`;
+    ok = true;
+    message = `${tile.terrain.toUpperCase()} (${agent.x}, ${agent.y}) · ${mat ? `${mat.toUpperCase()} ` : ""}RICHNESS ${Math.round(tile.richness * 100)}% · MOISTURE ${Math.round(tile.moisture * 100)}% · CONTAM ${Math.round(tile.contamination * 100)}%`;
+  } else if (kind === "gather") {
+    const mat = materialForTerrain[tile.terrain];
+    if (!mat) {
+      message = `Nothing to gather on ${tile.terrain.toUpperCase()} — move to tidal, fungus, mineral, cellulose, or chitin.`;
+    } else if (tile.richness < 0.08) {
+      message = `${mat.toUpperCase()} seam depleted here (${Math.round(tile.richness * 100)}% richness).`;
+    } else {
+      const before = agent.inventory[mat];
+      ok = gather(agent, state, rng);
+      if (ok) {
+        const gained = Math.max(0, agent.inventory[mat] - before);
+        agent.script.lastResult = `gathered ${gained.toFixed(2)} ${mat}`;
+        message = `Gathered +${gained.toFixed(2)} ${mat.toUpperCase()} (now ${agent.inventory[mat].toFixed(1)}).`;
+      } else {
+        message = `${mat.toUpperCase()} stock is already full (${agent.inventory[mat].toFixed(1)} / ${stockTarget(mat, agent.energy)}).`;
+      }
+    }
+  } else if (kind === "build") {
+    if (options.controllerAction) agent.directive.controllerAction = options.controllerAction;
+    const mat = canBuild(agent);
+    if (!mat) {
+      message = `Need ≥ 5 of one material and ≥ 1.5 water to build (water: ${agent.inventory.water.toFixed(1)}).`;
+    } else {
+      const station = nearestProcessingStation(agent, state, mat);
+      if (!station || distanceSquared(agent, station) > PROCESSING_RADIUS_SQUARED) {
+        message = station
+          ? `Move closer to the ${station.kind.toUpperCase()} station at (${station.x}, ${station.y}) to build with ${mat.toUpperCase()}.`
+          : `No matching processing station for ${mat.toUpperCase()}.`;
+      } else if (isBuildBlockedAtStation(agent, state, station.id)) {
+        message = `Station ${station.kind.toUpperCase()} already holds your unadopted artifact — wait for adoption or pick another station.`;
+      } else {
+        const countBefore = state.artifacts.length;
+        ok = build(agent, state, rng);
+        const built = state.artifacts.at(-1);
+        message =
+          ok && built
+            ? `${built.parentId ? "Forked" : "Built"} ${built.name} (${built.material.toUpperCase()} · gen ${built.generation}) at ${station.kind.toUpperCase()}!`
+            : countBefore === state.artifacts.length
+              ? "Build preconditions failed."
+              : "Artifact constructed.";
+      }
+    }
+  } else if (kind === "inspect") {
+    const target = nearest(agent, state.artifacts);
+    if (!target || distanceSquared(agent, target) > 5) {
+      message = "No artifact within 2.2 tiles to inspect.";
+    } else {
+      ok = inspectOrMaintain(agent, state, rng, false);
+      message = ok
+        ? `Inspected ${target.name} (gen ${target.generation} · ${Math.round(target.health * 100)}% HP · ${target.controller.action}).`
+        : "Inspection failed.";
+    }
+  } else if (kind === "repair") {
+    const target = nearest(agent, state.artifacts);
+    if (!target || distanceSquared(agent, target) > 5) {
+      message = "No artifact within 2.2 tiles to repair.";
+    } else if (agent.inventory.water < 0.2) {
+      message = `Need ≥ 0.2 water to repair ${target.name} (carrying ${agent.inventory.water.toFixed(1)}).`;
+    } else {
+      ok = inspectOrMaintain(agent, state, rng, true);
+      message = ok
+        ? `Repaired ${target.name} (+5.5% HP → ${Math.round(target.health * 100)}%, -0.2 water).`
+        : "Repair failed.";
+    }
+  } else if (kind === "speak") {
+    const raw = options.speech?.trim() || localSpeech(state, agent);
+    ok = deliverSpeech(state, agent.id, raw);
+    message = ok
+      ? `Broadcast to nearest bot: "${agent.lastSpeech ?? raw}"`
+      : "No bot within 8 tiles to hear your broadcast.";
+  }
+
+  if (ok) {
+    agent.energy = Math.max(0.05, agent.energy - 0.0012);
+    sustainFromCarriedWater(agent);
+  }
+  state.rngState = rng.snapshot;
+  state.metrics = calculateMetrics(state);
+  return { ok, kind, message };
 }

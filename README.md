@@ -168,6 +168,8 @@ The map borrows the method—not generated assets—from Stas Kulesh's `blouns/g
 
 A faint heatmap under the bots shows where they spend their time. Each tick, the engine adds one agent-tick to the tile and activity of every bot and keeps these all-time counts without decay. Counting starts when a world first loads this version; the engine never rebuilds history from the short trails. Each snapshot carries one byte per tile, about 9 KB of base64, holding a log-scaled level between the median and the 99th-percentile tile plus the tile's dominant activity. The renderer blurs that field into a warm glow and tints tiles with the color of any activity that outweighs surveying there. The HEAT button switches to a strong view that mutes the terrain, raises the glow, and shows a legend; your browser remembers the choice.
 
+Selecting any bot and pressing **POSSESS** (`P`) — or clicking **POSSESS** in the top bar — lazy-loads a Three.js procedural first-person visor built from the live planet's terrain, moisture, richness, contamination, processing stations, sculptural artifacts, and trait-matched 3D bots on a seamless toroidal horizon. Possession opens in **Live Spectate** mode streaming the real persistent world; pressing **TAKE CONTROL** or `WASD` forks the live snapshot into an independent local browser sandbox where manual movement and deterministic simulator actions (`E` gather, `B` build, `Q` inspect, `R` repair, `T` speak, `H` scan, `V` body-hop) execute against the real engine without touching the shared AI experiment.
+
 ## Research and credits
 
 - [SwarmWorld preprint](https://arxiv.org/abs/2608.26081)

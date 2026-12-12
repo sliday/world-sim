@@ -3,7 +3,11 @@ import { botPortraitSvg } from "./sim/bot-appearance";
 import { buildCraftGraphLayout, type CraftGraphNode } from "./sim/craft-graph";
 import { buildCraftTree, craftMaterials, type CraftTreePairing } from "./sim/craft-tree";
 import "./style.css";
+import "./possession.css";
 import { WorldClient, type WorldClientStatus } from "./sim/client";
+import type { ManualActionKind } from "./sim/engine";
+import type { IPossessionViewer } from "./sim/possession-3d";
+import type { IPossessionHudState } from "./sim/possession-sandbox";
 import { createWorldSketch, heatLegend } from "./sim/renderer";
 import { formatTickAge } from "./sim/tick-age";
 import type {
@@ -65,6 +69,7 @@ app.innerHTML = `
 
     <div class="top-actions">
       <span id="engine-status" class="engine-status"><b></b> CONNECTING</span>
+      <button id="possess-top-button" class="pixel-button" type="button"><i class="hn hn-eye"></i> POSSESS</button>
       <button id="heat-button" class="pixel-button" type="button" aria-pressed="false" aria-controls="heat-key"><i class="hn hn-fire"></i> HEAT</button>
       <button id="craft-tree-button" class="pixel-button" type="button"><i class="hn hn-code-block"></i> CRAFT TREE</button>
       <a class="pixel-button" href="/ranking"><i class="hn hn-trophy"></i> RANKING</a>
@@ -88,6 +93,9 @@ app.innerHTML = `
         <div class="agent-identity"><div id="agent-portrait" class="agent-portrait" aria-hidden="true"></div><div><span>SELECTED AGENT</span><strong id="agent-inspector-name">—</strong><small id="agent-inspector-id">—</small></div></div>
         <button id="agent-inspector-close" class="icon-button" type="button" aria-label="Close agent stats"><i class="hn hn-times"></i></button>
       </div>
+      <div class="agent-possess-bar">
+        <button id="agent-possess-button" class="agent-possess-btn" type="button"><i class="hn hn-eye"></i> POSSESS · SEE THROUGH EYES [P]</button>
+      </div>
       <div id="agent-inspector-content"></div>
     </section>
 
@@ -104,8 +112,80 @@ app.innerHTML = `
       <div><span>SPATIAL ENTROPY</span><strong id="metric-entropy">—</strong></div>
     </section>
 
-    <div class="observer-hint"><i class="hn hn-eye"></i> TAP AN AGENT FOR STATS · DRAG TO ROAM · SCROLL TO ZOOM</div>
+    <div class="observer-hint"><i class="hn hn-eye"></i> TAP AN AGENT FOR STATS OR POSSESS [P] · DRAG TO ROAM · SCROLL TO ZOOM</div>
   </main>
+
+  <section id="possession-overlay" class="possession-overlay" aria-label="First-person bot possession view" aria-hidden="true" inert>
+    <div id="possession-stage" class="possession-stage"></div>
+    <div class="possession-visor-frame" aria-hidden="true"></div>
+    <div id="possession-loading" class="possession-loading" hidden>
+      <i class="hn hn-spinner"></i>
+      <strong id="possession-loading-title">ENTERING BOT VISOR…</strong>
+      <small id="possession-loading-sub">SYNTHESIZING PROCEDURAL TERRAIN &amp; ATMOSPHERE</small>
+    </div>
+
+    <header class="possession-top">
+      <div class="possession-identity">
+        <div id="possession-portrait" class="possession-portrait" aria-hidden="true"></div>
+        <div>
+          <strong><span id="possession-name">—</span><span id="possession-mode-pill" class="possession-mode-pill">● LIVE SPECTATE</span></strong>
+          <small id="possession-sub">—</small>
+        </div>
+      </div>
+
+      <div class="possession-compass" aria-label="Compass and nearby beacons">
+        <div id="possession-compass-track" class="possession-compass-track"></div>
+      </div>
+
+      <div class="possession-controls">
+        <button id="possession-prev-bot" class="possession-btn" type="button" title="Previous bot ([)">◀</button>
+        <button id="possession-next-bot" class="possession-btn" type="button" title="Next bot (])">▶</button>
+        <button id="possession-toggle-mode" class="possession-btn primary" type="button">TAKE CONTROL</button>
+        <button id="possession-lock-mouse" class="possession-btn" type="button">LOCK MOUSE</button>
+        <button id="possession-exit" class="possession-btn danger" type="button">EXIT [ESC]</button>
+      </div>
+    </header>
+
+    <div class="possession-reticle-wrap" aria-hidden="true">
+      <div id="possession-reticle" class="possession-reticle"></div>
+      <div id="possession-scanner" class="possession-scanner" hidden>
+        <span id="possession-scan-sub">—</span>
+        <strong id="possession-scan-title">—</strong>
+        <small id="possession-scan-detail">—</small>
+      </div>
+    </div>
+
+    <div class="possession-feed" aria-live="polite">
+      <div id="possession-toast" class="possession-toast" hidden></div>
+      <div id="possession-speech-log" class="possession-speech-log"></div>
+    </div>
+
+    <footer class="possession-bottom">
+      <div class="possession-vitals">
+        <div class="possession-vital-row"><span>ENERGY</span><strong id="possession-energy">—</strong></div>
+        <div class="possession-bar"><i id="possession-energy-bar" style="width:0%"></i></div>
+        <div class="possession-vital-row"><span>CURIOSITY</span><strong id="possession-curiosity">—</strong></div>
+        <div class="possession-bar curiosity"><i id="possession-curiosity-bar" style="width:0%"></i></div>
+        <div id="possession-biome-meta" class="possession-biome-meta">—</div>
+      </div>
+
+      <div class="possession-hotbar-wrap">
+        <div id="possession-hotbar" class="possession-hotbar">
+          <button class="possession-action-btn" type="button" data-action="gather"><kbd>E</kbd> GATHER</button>
+          <button class="possession-action-btn" type="button" data-action="build"><kbd>B</kbd> BUILD</button>
+          <button class="possession-action-btn" type="button" data-action="inspect"><kbd>Q</kbd> INSPECT</button>
+          <button class="possession-action-btn" type="button" data-action="repair"><kbd>R</kbd> REPAIR</button>
+          <button class="possession-action-btn" type="button" data-action="speak"><kbd>T</kbd> SPEAK</button>
+          <button class="possession-action-btn" type="button" data-action="scan"><kbd>H</kbd> SCAN</button>
+        </div>
+        <div class="possession-hint">WASD MOVE (FORKS LOCAL SANDBOX) · DRAG OR DBL-CLICK TO LOOK · SHIFT SPRINT · SPACE HOP · [ ] SWITCH BOT · V BODY-HOP TARGET</div>
+      </div>
+
+      <div class="possession-inv">
+        <div id="possession-inv-grid" class="possession-inv-grid"></div>
+      </div>
+    </footer>
+  </section>
 
   <section id="craft-tree-page" class="craft-tree-page" aria-hidden="true" inert>
     <nav class="craft-tree-nav">
@@ -212,6 +292,42 @@ const aboutButton = document.querySelector<HTMLButtonElement>("#about-button")!;
 const aboutClose = document.querySelector<HTMLButtonElement>("#about-close")!;
 const agentInspector = document.querySelector<HTMLElement>("#agent-inspector")!;
 const agentInspectorContent = document.querySelector<HTMLElement>("#agent-inspector-content")!;
+const agentPossessButton = document.querySelector<HTMLButtonElement>("#agent-possess-button")!;
+const possessTopButton = document.querySelector<HTMLButtonElement>("#possess-top-button")!;
+const possessionOverlay = document.querySelector<HTMLElement>("#possession-overlay")!;
+const possessionStage = document.querySelector<HTMLElement>("#possession-stage")!;
+const possessionLoading = document.querySelector<HTMLElement>("#possession-loading")!;
+const possessionLoadingTitle = document.querySelector<HTMLElement>("#possession-loading-title")!;
+const possessionLoadingSub = document.querySelector<HTMLElement>("#possession-loading-sub")!;
+const possessionPortrait = document.querySelector<HTMLElement>("#possession-portrait")!;
+const possessionName = document.querySelector<HTMLElement>("#possession-name")!;
+const possessionModePill = document.querySelector<HTMLElement>("#possession-mode-pill")!;
+const possessionSub = document.querySelector<HTMLElement>("#possession-sub")!;
+const possessionCompassTrack = document.querySelector<HTMLElement>("#possession-compass-track")!;
+const possessionToggleMode = document.querySelector<HTMLButtonElement>("#possession-toggle-mode")!;
+const possessionLockMouse = document.querySelector<HTMLButtonElement>("#possession-lock-mouse")!;
+const possessionExit = document.querySelector<HTMLButtonElement>("#possession-exit")!;
+const possessionPrevBot = document.querySelector<HTMLButtonElement>("#possession-prev-bot")!;
+const possessionNextBot = document.querySelector<HTMLButtonElement>("#possession-next-bot")!;
+const possessionReticle = document.querySelector<HTMLElement>("#possession-reticle")!;
+const possessionScanner = document.querySelector<HTMLElement>("#possession-scanner")!;
+const possessionScanSub = document.querySelector<HTMLElement>("#possession-scan-sub")!;
+const possessionScanTitle = document.querySelector<HTMLElement>("#possession-scan-title")!;
+const possessionScanDetail = document.querySelector<HTMLElement>("#possession-scan-detail")!;
+const possessionToast = document.querySelector<HTMLElement>("#possession-toast")!;
+const possessionSpeechLog = document.querySelector<HTMLElement>("#possession-speech-log")!;
+const possessionEnergy = document.querySelector<HTMLElement>("#possession-energy")!;
+const possessionEnergyBar = document.querySelector<HTMLElement>("#possession-energy-bar")!;
+const possessionCuriosity = document.querySelector<HTMLElement>("#possession-curiosity")!;
+const possessionCuriosityBar = document.querySelector<HTMLElement>("#possession-curiosity-bar")!;
+const possessionBiomeMeta = document.querySelector<HTMLElement>("#possession-biome-meta")!;
+const possessionInvGrid = document.querySelector<HTMLElement>("#possession-inv-grid")!;
+const possessionHotbar = document.querySelector<HTMLElement>("#possession-hotbar")!;
+let possessionViewer: IPossessionViewer | null = null;
+let possessionLoadToken = 0;
+let possessionAgentId: string | null = null;
+let lastPossessionPortraitKey = "";
+let lastPossessionMode: "spectate" | "sandbox" | null = null;
 let selectedAgentId: string | null = null;
 let latestSnapshot = client.snapshot;
 let latestClientStatus: WorldClientStatus = client.status;
@@ -772,6 +888,7 @@ function selectAgent(agentId: string | null): void {
 
 function renderChrome(snapshot: PublicWorldSnapshot): void {
   latestSnapshot = snapshot;
+  possessionViewer?.updateLiveSnapshot(snapshot);
   renderer.update(snapshot);
   renderAgentInspector(snapshot);
   if (
@@ -810,9 +927,168 @@ let pauseWorldTimer: number | undefined;
 
 function syncWorldDrawing(): void {
   window.clearTimeout(pauseWorldTimer);
-  if (aboutPage.classList.contains("visible") || craftTreePage.classList.contains("visible"))
+  if (
+    aboutPage.classList.contains("visible") ||
+    craftTreePage.classList.contains("visible") ||
+    possessionOverlay.classList.contains("visible")
+  )
     pauseWorldTimer = window.setTimeout(() => renderer.setPaused(true), 240);
   else renderer.setPaused(false);
+}
+
+const COMPASS_CARDINALS: ReadonlyArray<{ deg: number; label: string; major: boolean }> = [
+  { deg: 0, label: "N", major: true },
+  { deg: 45, label: "NE", major: false },
+  { deg: 90, label: "E", major: true },
+  { deg: 135, label: "SE", major: false },
+  { deg: 180, label: "S", major: true },
+  { deg: 225, label: "SW", major: false },
+  { deg: 270, label: "W", major: true },
+  { deg: 315, label: "NW", major: false },
+];
+
+function renderPossessionHud(hud: IPossessionHudState): void {
+  possessionAgentId = hud.agent.id;
+  const portraitKey = `${latestSnapshot.seed}:${hud.agent.id}`;
+  if (portraitKey !== lastPossessionPortraitKey) {
+    lastPossessionPortraitKey = portraitKey;
+    possessionPortrait.innerHTML = botPortraitSvg(portraitKey, false);
+  }
+  possessionName.textContent = `${hud.agent.name} · ${hud.agent.id}`;
+  possessionSub.textContent = `${hud.agent.mode.toUpperCase()} · T${hud.tick.toLocaleString()} · (${Math.floor(hud.pose.x)}, ${Math.floor(hud.pose.y)})`;
+
+  if (lastPossessionMode !== hud.mode) {
+    lastPossessionMode = hud.mode;
+    const isSandbox = hud.mode === "sandbox";
+    possessionModePill.classList.toggle("sandbox", isSandbox);
+    possessionModePill.textContent = isSandbox ? "◈ LOCAL SANDBOX" : "● LIVE SPECTATE";
+    possessionToggleMode.textContent = isSandbox ? "RETURN TO LIVE" : "TAKE CONTROL";
+    possessionToggleMode.classList.toggle("primary", !isSandbox);
+  }
+
+  // Render cardinal headings and nearby beacons across a 140° visor FOV band.
+  const fovSpan = 140;
+  const compassParts: string[] = [];
+  for (const cardinal of COMPASS_CARDINALS) {
+    const rel = ((cardinal.deg - hud.compassDeg + 540) % 360) - 180;
+    if (Math.abs(rel) > fovSpan / 2) continue;
+    const pct = 50 + (rel / fovSpan) * 100;
+    compassParts.push(
+      `<span class="compass-cardinal${cardinal.major ? " major" : ""}" style="left:${pct.toFixed(1)}%">${cardinal.label}</span>`,
+    );
+  }
+  for (const beacon of hud.beacons) {
+    if (Math.abs(beacon.relativeDeg) > fovSpan / 2) continue;
+    const pct = 50 + (beacon.relativeDeg / fovSpan) * 100;
+    const label =
+      beacon.kind === "station"
+        ? `◈ ${beacon.label} ${Math.round(beacon.distanceTiles)}t`
+        : `✦ ${beacon.sublabel} ${Math.round(beacon.distanceTiles)}t`;
+    compassParts.push(
+      `<span class="compass-beacon ${beacon.kind}" style="left:${pct.toFixed(1)}%">${escapeHtml(label)}</span>`,
+    );
+  }
+  possessionCompassTrack.innerHTML = compassParts.join("");
+
+  // Analysis visor target readout.
+  const target = hud.scanTarget;
+  const isEntity = target !== null && target.kind !== "tile";
+  possessionReticle.classList.toggle("locked-target", isEntity);
+  if (target) {
+    possessionScanner.hidden = false;
+    possessionScanner.className = `possession-scanner ${target.kind}`;
+    possessionScanSub.textContent = `${target.subtitle} · ${target.distanceTiles.toFixed(1)} TILES`;
+    possessionScanTitle.textContent = target.title;
+    possessionScanDetail.textContent = target.detail;
+  } else {
+    possessionScanner.hidden = true;
+  }
+
+  // Action outcome toast & nearby heard speech.
+  if (hud.lastOutcome) {
+    possessionToast.hidden = false;
+    possessionToast.classList.toggle("fail", !hud.lastOutcome.ok);
+    possessionToast.textContent = hud.lastOutcome.message;
+  } else {
+    possessionToast.hidden = true;
+  }
+  possessionSpeechLog.innerHTML = hud.nearbySpeech
+    .map(
+      (msg) =>
+        `<div class="possession-speech-item"><b>${escapeHtml(msg.fromName)}</b>“${escapeHtml(msg.text)}”</div>`,
+    )
+    .join("");
+
+  // Bottom vitals & inventory deck.
+  const energyPct = Math.round(hud.agent.energy * 100);
+  const curiosityPct = Math.round((hud.agent.curiosity ?? 0) * 100);
+  possessionEnergy.textContent = `${energyPct}%`;
+  possessionEnergyBar.style.width = `${energyPct}%`;
+  possessionCuriosity.textContent = `${curiosityPct}%`;
+  possessionCuriosityBar.style.width = `${curiosityPct}%`;
+  possessionBiomeMeta.textContent = `${hud.tile.terrain.toUpperCase()} · RICH ${Math.round(hud.tile.richness * 100)}% · MOIST ${Math.round(hud.tile.moisture * 100)}% · CONTAM ${Math.round(hud.tile.contamination * 100)}%`;
+
+  possessionInvGrid.innerHTML = (Object.keys(materialVisual) as MaterialKind[])
+    .map((mat) => {
+      const amount = hud.agent.inventory[mat] ?? 0;
+      return `<div class="possession-inv-cell" title="${mat.toUpperCase()}"><span>${materialVisual[mat].rune} ${mat.slice(0, 3).toUpperCase()}</span><strong>${amount.toFixed(1)}</strong></div>`;
+    })
+    .join("");
+}
+
+async function enterPossession(agentId: string): Promise<void> {
+  const token = ++possessionLoadToken;
+  showAbout(false, false);
+  showCraftTree(false, false);
+  possessionAgentId = agentId;
+  lastPossessionPortraitKey = "";
+  lastPossessionMode = null;
+
+  worldShell.inert = true;
+  worldShell.setAttribute("aria-hidden", "true");
+  possessionOverlay.inert = false;
+  possessionOverlay.setAttribute("aria-hidden", "false");
+  possessionOverlay.classList.add("visible", "diving");
+  possessionLoading.hidden = false;
+  possessionLoadingTitle.textContent = "ENTERING BOT VISOR…";
+  possessionLoadingSub.textContent = "SYNTHESIZING PROCEDURAL TERRAIN & ATMOSPHERE";
+  syncWorldDrawing();
+
+  window.setTimeout(() => possessionOverlay.classList.remove("diving"), 560);
+
+  try {
+    const { createPossessionViewer } = await import("./sim/possession-3d");
+    if (token !== possessionLoadToken) return;
+    possessionViewer?.dispose();
+    possessionViewer = createPossessionViewer(possessionStage, latestSnapshot, agentId, {
+      onHudUpdate: renderPossessionHud,
+      onPointerLockChange: (locked) => {
+        possessionLockMouse.textContent = locked ? "MOUSE LOCKED" : "LOCK MOUSE";
+        possessionLockMouse.classList.toggle("primary", locked);
+      },
+      onExitRequest: () => exitPossession(),
+    });
+    possessionLoading.hidden = true;
+  } catch (error) {
+    if (token !== possessionLoadToken) return;
+    possessionLoadingTitle.textContent = "3D VISOR UNAVAILABLE";
+    possessionLoadingSub.textContent =
+      error instanceof Error ? error.message : "WebGL could not initialize in this browser.";
+  }
+}
+
+function exitPossession(): void {
+  possessionLoadToken += 1;
+  possessionViewer?.dispose();
+  possessionViewer = null;
+  possessionOverlay.classList.remove("visible", "diving");
+  possessionOverlay.setAttribute("aria-hidden", "true");
+  possessionOverlay.inert = true;
+  possessionLoading.hidden = true;
+  worldShell.inert = false;
+  worldShell.removeAttribute("aria-hidden");
+  syncWorldDrawing();
+  if (possessionAgentId) selectAgent(possessionAgentId);
 }
 
 function showAbout(show: boolean, updateHistory = true): void {
@@ -956,14 +1232,52 @@ craftGraphViewport.addEventListener("keydown", (event) => {
 document
   .querySelector("#agent-inspector-close")
   ?.addEventListener("click", () => selectAgent(null));
+agentPossessButton.addEventListener("click", () => {
+  if (selectedAgentId) void enterPossession(selectedAgentId);
+});
+possessTopButton.addEventListener("click", () => {
+  const targetId = selectedAgentId ?? latestSnapshot.agents[0]?.id;
+  if (targetId) void enterPossession(targetId);
+});
+possessionExit.addEventListener("click", () => exitPossession());
+possessionPrevBot.addEventListener("click", () => possessionViewer?.cycleAgent(-1));
+possessionNextBot.addEventListener("click", () => possessionViewer?.cycleAgent(1));
+possessionLockMouse.addEventListener("click", () => possessionViewer?.requestPointerLock());
+possessionToggleMode.addEventListener("click", () => {
+  if (!possessionViewer) return;
+  if (lastPossessionMode === "sandbox") possessionViewer.returnToLive();
+  else possessionViewer.enterSandbox();
+});
+possessionHotbar.addEventListener("click", (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-action]");
+  if (!button || !possessionViewer) return;
+  possessionViewer.triggerAction(button.dataset.action as ManualActionKind);
+});
 window.addEventListener("popstate", syncPageFromLocation);
 window.addEventListener("keydown", (event) => {
+  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)
+    return;
+  if (possessionOverlay.classList.contains("visible")) {
+    if (event.key === "Escape" && !possessionViewer) exitPossession();
+    return;
+  }
+  if (
+    (event.key === "p" || event.key === "P") &&
+    selectedAgentId &&
+    !aboutPage.classList.contains("visible") &&
+    !craftTreePage.classList.contains("visible")
+  ) {
+    event.preventDefault();
+    void enterPossession(selectedAgentId);
+    return;
+  }
   if (event.key !== "Escape") return;
   if (selectedAgentId) selectAgent(null);
   else if (aboutPage.classList.contains("visible")) showAbout(false);
   else if (craftTreePage.classList.contains("visible")) showCraftTree(false);
 });
 window.addEventListener("beforeunload", () => {
+  possessionViewer?.dispose();
   client.dispose();
   renderer.remove();
 });
